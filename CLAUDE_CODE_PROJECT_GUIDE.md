@@ -10,7 +10,7 @@
 
 1. [Quick Start](#quick-start)
 2. [Available Agents (41 total)](#available-agents-41-total)
-3. [Available Skills (56 total)](#available-skills-56-total)
+3. [Available Skills (57 total)](#available-skills-57-total)
 4. [VEP Planning Commands](#vep-planning-commands)
 5. [Workflow Examples](#workflow-examples)
 6. [Best Practices](#best-practices)
@@ -195,6 +195,7 @@ VEP (Venezuelan Execution Protocol) replaces workflow agents with a state-persis
 | `/vep-feature` | Spec a feature — calls spec + reviewer agents, generates PHASE_PLAN with agents+skills per wave |
 | `/vep-wave N` | Execute wave N — dispatch all parallel agents in ONE message |
 | `/vep-state` | Save session state (ADRs, blockers, next action) |
+| `/vep-resume` | Restore context at session start — read-only report of branch, wave progress, ADRs, drift and next action |
 
 **How It Works:**
 
@@ -202,6 +203,7 @@ VEP (Venezuelan Execution Protocol) replaces workflow agents with a state-persis
 2. `/vep-feature` calls `@feature_specification_agent` + `@feature_reviewer_agent`, generates PHASE_PLAN.md with wave structure including agent + skills per task
 3. `/vep-wave N` reads PHASE_PLAN.md, dispatches ALL parallel agents in a single message, verifies, commits atomically
 4. `/vep-state` records ADRs, updates blockers, generates "Context for Next Session" block
+5. `/vep-resume` opens the next session: reads the planning files, compares them with git, and names the next action
 
 **Wave Structure:**
 
@@ -279,9 +281,9 @@ If the task grows (4+ layers, 10+ files, multi-session), switch to `/vep-feature
 
 ---
 
-## Available Skills (56 total)
+## Available Skills (57 total)
 
-Skills provide deep knowledge modules that agents reference automatically. The tables below cover the core skills; the full catalog (56) is in [README.md](README.md#available-skills).
+Skills provide deep knowledge modules that agents reference automatically. The tables below cover the core skills; the full catalog (57) is in [README.md](README.md#available-skills).
 
 ### Architecture & Patterns (9 skills)
 
@@ -768,7 +770,7 @@ end
 ## Additional Resources
 
 - **VEP Planning Files:** [planning/](planning/) — PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN
-- **VEP Commands:** [commands/](commands/) — vep-init, vep-feature, vep-wave, vep-state
+- **VEP Commands:** [commands/](commands/) — vep-init, vep-feature, vep-wave, vep-state, vep-resume
 - **Feature Templates:** [features/FEATURE_TEMPLATE.md](features/FEATURE_TEMPLATE.md)
 - **Specialist Agents:** [agents/](agents/)
 - **Skills Library:** [skills/](skills/)
@@ -816,6 +818,7 @@ end
 /vep-feature   → Spec + review + generate PHASE_PLAN
 /vep-wave N    → Execute wave N (all parallel agents in ONE message)
 /vep-state     → Save session state and ADRs
+/vep-resume    → Restore context at session start
 ```
 
 ---

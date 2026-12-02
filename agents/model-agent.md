@@ -129,6 +129,7 @@ has_many :submissions, dependent: :destroy
 | TDD cycle reference (RED → GREEN → REFACTOR) | `tdd-cycle` skill |
 | Shared behavior across models (extract a concern) | `rails-concern` skill |
 | File attachments (`has_one_attached`, variants, validations) | `active-storage-setup` skill |
+| Tenant-owned models (`account_id`, scoped uniqueness, `AccountOwned`) | `multi-tenancy` skill |
 
 ### Model vs Other Layers — Where Does It Go?
 

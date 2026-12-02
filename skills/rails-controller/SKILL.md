@@ -22,7 +22,7 @@ This project uses:
 - **Pundit** for authorization (`authorize @resource`, `policy_scope(Model)`)
 - **will_paginate** for pagination (see `pagination-patterns` skill)
 - **Presenters** for view formatting
-- **Multi-tenancy** via `current_account`
+- **Multi-tenancy** via `current_account` (see `multi-tenancy` skill)
 - **Turbo Stream** responses for dynamic updates
 
 ## TDD Workflow

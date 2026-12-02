@@ -12,9 +12,9 @@ This is the **Rails AI Suite** - a comprehensive collection of specialized AI ag
 
 **Structure:**
 - `agents/` - 41 specialist agents (TDD, implementation, quality, design patterns, feature spec, senior dev/QA)
-- `commands/` - VEP planning commands (vep-init, vep-feature, vep-wave, vep-state)
+- `commands/` - VEP planning commands (vep-init, vep-feature, vep-wave, vep-state, vep-resume)
 - `planning/` - VEP planning file templates (PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN)
-- `skills/` - 56 reusable knowledge modules
+- `skills/` - 57 reusable knowledge modules
 - `features/` - Feature specification templates
 
 ---
@@ -247,6 +247,7 @@ end
 - `/vep-feature` - Spec feature + generate PHASE_PLAN with wave structure
 - `/vep-wave N` - Execute wave N with all parallel agents in ONE message
 - `/vep-state` - Save session state, ADRs, and next session context
+- `/vep-resume` - Restore context at session start (reads STATE.md, checks git, reports next action)
 - `/frame-problem` - Reframe a stakeholder request into real problem + architectural alternatives
 - `/refine-specification` - Ask clarifying questions to refine a draft feature spec
 
@@ -473,11 +474,11 @@ end
 - [agents/](agents/) - 41 specialist agents (includes feature spec agents)
 
 ### VEP Planning
-- [commands/](commands/) - VEP commands (vep-init, vep-feature, vep-wave, vep-state)
+- [commands/](commands/) - VEP commands (vep-init, vep-feature, vep-wave, vep-state, vep-resume)
 - [planning/](planning/) - Planning file templates (PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN)
 
 ### Skills
-- [skills/](skills/) - 56 skills library
+- [skills/](skills/) - 57 skills library
 
 ### Templates
 - [features/FEATURE_TEMPLATE.md](features/FEATURE_TEMPLATE.md) - Feature specification template
@@ -518,6 +519,19 @@ Use VEP commands:
 
 ---
 
+## Repo Checks
+
+This repo is Markdown only, so `bin/vep-lint` is its test suite. Run it after adding, renaming or removing an agent, skill or command, and before every commit:
+
+```bash
+bin/vep-lint                    # frontmatter, references, links, counts, stale APIs
+rspec spec/vep_lint_spec.rb     # only when changing bin/vep-lint itself
+```
+
+A new skill must be referenced by at least one agent, and the totals in the docs must match the files on disk. The lint output lists every line to update.
+
+---
+
 ## Remember
 
 ✅ **Always do:**
@@ -555,6 +569,7 @@ The **VEP (Venezuelan Execution Protocol)** system adds project-level planning a
 | `/vep-feature` | `commands/vep-feature.md` | Spec a feature — calls spec+reviewer agents, generates PHASE_PLAN with agents+skills per wave |
 | `/vep-wave` | `commands/vep-wave.md` | Execute one wave of parallel tasks |
 | `/vep-state` | `commands/vep-state.md` | Update STATE.md at the end of a session |
+| `/vep-resume` | `commands/vep-resume.md` | Restore context at the start of a session — read-only report of branch, wave progress, ADRs, drift and next action |
 | `/frame-problem` | `commands/frame-problem.md` | Challenge a stakeholder request — reframe the real problem, propose architectural alternatives |
 | `/refine-specification` | `commands/refine-specification.md` | Ask clarifying questions to refine a draft feature spec before planning |
 
@@ -573,7 +588,7 @@ The **VEP (Venezuelan Execution Protocol)** system adds project-level planning a
 
 1. Run `/vep-init` once to generate filled-in planning files for your project
 2. Run `/vep-feature` to spec a feature — calls `@feature_specification_agent` + `@feature_reviewer_agent`, then generates `planning/PHASE_PLAN.md` with agent + skills per wave
-3. At the start of every session, paste the "Context for Next Session" block from `STATE.md`
+3. At the start of every session, run `/vep-resume` (or paste the "Context for Next Session" block from `STATE.md`)
 4. Run `/vep-wave N` to execute Wave N - all parallel tasks dispatched in ONE message
 5. Each task maps to one agent, one commit, one verification command
 6. Run `/vep-state` at session end to record ADRs, blockers, and next action
@@ -593,7 +608,7 @@ The **VEP (Venezuelan Execution Protocol)** system adds project-level planning a
   └─> @feature_reviewer_agent verifies spec completeness
   └─> PHASE_PLAN.md updated with wave structure (agent + skills per task)
 
-Session start: paste STATE.md "Context for Next Session"
+Session start: /vep-resume  →  restore context, check git, report next action
 
 /vep-wave 1  →  dispatch all Wave 1 agents in parallel
 /vep-wave 2  →  dispatch all Wave 2 agents in parallel (after Wave 1 verified)

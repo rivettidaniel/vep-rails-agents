@@ -131,6 +131,7 @@ end
 | Job calls an external API (gateway, token refresh, staggered scheduling) | `external-api-integration` skill |
 | One scheduler job dispatches N worker jobs (bulk enqueue, Set filtering) | `job-fan-out-pattern` skill |
 | Capping concurrent workers to respect external API rate/burst limits | `queue-concurrency-throttling` skill |
+| Jobs in a multi-tenant app (pass the account, `Current.set`) | `multi-tenancy` skill |
 
 ### Job vs Other Patterns — Quick Decide
 

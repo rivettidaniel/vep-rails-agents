@@ -136,6 +136,7 @@ add_index :submissions, :entity_id
 | Data backfills — separate data migration files (data_migrate gem) | `data-migrations` skill |
 | Backfills too large for synchronous migration — background job | `solid-queue-setup` skill |
 | Verifying schema changes don't break tests | `tdd-cycle` skill |
+| Adding `account_id` to a table (NOT NULL, FK, composite indexes) | `multi-tenancy` skill |
 
 ### Quick Decide
 

@@ -119,6 +119,7 @@ end
 | Index actions that paginate the query result | `pagination-patterns` skill |
 | TDD workflow (spec → RED → GREEN) | `tdd-cycle` skill |
 | Caching expensive query results (low-level cache, invalidation) | `caching-strategies` skill |
+| Queries scoped to an account (`account:` argument, tenant isolation specs) | `multi-tenancy` skill |
 
 ### Query Object vs Scope vs Service — Quick Decide
 

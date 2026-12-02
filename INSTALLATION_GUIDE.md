@@ -34,7 +34,7 @@
 │  ~/.vep/                                                        │
 │  ├── agents/ (41 agents)                                       │
 │  ├── commands/ (vep-init, vep-feature, vep-wave, vep-state)   │
-│  ├── skills/ (56 Rails knowledge modules)                      │
+│  ├── skills/ (57 Rails knowledge modules)                      │
 │  ├── planning/ (PROJECT, REQUIREMENTS, ROADMAP, etc.)          │
 │  └── features/ (feature specification templates)               │
 └─────────────────────────────────────────────────────────────────┘
@@ -222,6 +222,7 @@ Use VEP commands to orchestrate work:
 - `/vep-feature` - Spec and plan features
 - `/vep-wave N` - Execute waves
 - `/vep-state` - Save session state
+- `/vep-resume` - Restore context at the start of the next session
 
 ## Agent Recommendations
 
@@ -392,16 +393,17 @@ Backups are created: `~/.claude/settings.json.backup.1234567890`
 │   ├── model-agent.md
 │   ├── controller-agent.md
 │   ├── service-agent.md
-│   └── ... (36 total)
+│   └── ... (41 agents total)
 ├── commands/
 │   ├── vep-init.md
 │   ├── vep-feature.md
 │   ├── vep-wave.md
-│   └── vep-state.md
+│   ├── vep-state.md
+│   └── vep-resume.md
 ├── skills/
 │   ├── rails-architecture/
 │   ├── rails-service-object/
-│   └── ... (56 total)
+│   └── ... (57 skills total)
 ├── planning/                     (templates — copied to each project on first install)
 │   ├── PROJECT.md
 │   ├── REQUIREMENTS.md

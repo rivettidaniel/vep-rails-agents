@@ -84,6 +84,7 @@ All skills live in `.claude/skills/<name>/SKILL.md`. Read the ones the task need
 |-------|-----------|
 | `authentication-flow` | Login, sessions, password reset (Rails 8 auth) |
 | `authorization-pundit` | Policies, scopes, `authorize` (preloaded) |
+| `multi-tenancy` | Account-scoped data, `current_account`, tenant isolation |
 | `error-handling-patterns` | Exceptions, `rescue_from`, Result → HTTP (preloaded) |
 | `idempotency-keys` | Payments, retries, duplicate requests |
 | `feature-flags` | Flipper, gradual rollouts |
