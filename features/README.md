@@ -20,7 +20,7 @@ When using these templates, you'll reference these specialist agents:
 - `@view_component_agent` - ViewComponents
 - `@tdd_red_agent` - Write failing tests first
 
-**See full list:** 36 specialist agents + 3 feature spec agents = 39 total. See `agents/` directory organized by category (Data, Business Logic, Design Patterns, Presentation, Testing, etc.)
+**See full list:** 36 specialist agents + 3 feature spec agents + 2 senior agents (`@senior_developer_vep`, `@senior_qa_reviewer_vep`) = 41 total. See `agents/` directory organized by category (Data, Business Logic, Design Patterns, Presentation, Testing, etc.)
 
 ---
 

@@ -106,7 +106,7 @@ link_md_files() {
 }
 
 # ── Symlink individual skill subdirs from src_dir into dst_dir ──
-# Each skill lives in its own subdirectory (e.g. skills/rspec-testing/).
+# Each skill lives in its own subdirectory (e.g. skills/tdd-cycle/).
 # Preserves existing real directories (user skills).
 link_skill_subdirs() {
   local src_dir="$1"
@@ -201,6 +201,10 @@ link_project() {
       # Remove the symlink so the project gets its own real planning directory.
       rm "$plan_dst"
       echo -e "  ${DIM}  Removed shared planning symlink — run /vep-init to create project planning files${RESET}"
+    elif [ -d "planning" ]; then
+      # VEP commands read/write planning/ at the project root. If it already
+      # exists, a second template copy under $TARGET_DIR would only confuse.
+      echo -e "  ${DIM}  planning/ found at project root — skipping template copy${RESET}"
     elif [ ! -d "$plan_dst" ]; then
       cp -r "$plan_src" "$plan_dst"
       ok "planning/ (templates copied — run /vep-init to fill in)"

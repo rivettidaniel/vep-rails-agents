@@ -14,7 +14,7 @@ This is the **Rails AI Suite** - a comprehensive collection of specialized AI ag
 - `agents/` - 41 specialist agents (TDD, implementation, quality, design patterns, feature spec, senior dev/QA)
 - `commands/` - VEP planning commands (vep-init, vep-feature, vep-wave, vep-state)
 - `planning/` - VEP planning file templates (PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN)
-- `skills/` - 32 reusable knowledge modules
+- `skills/` - 56 reusable knowledge modules
 - `features/` - Feature specification templates
 
 ---
@@ -477,11 +477,10 @@ end
 - [planning/](planning/) - Planning file templates (PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN)
 
 ### Skills
-- [skills/](skills/) - 32 skills library
+- [skills/](skills/) - 56 skills library
 
 ### Templates
 - [features/FEATURE_TEMPLATE.md](features/FEATURE_TEMPLATE.md) - Feature specification template
-- [CLAUDE_CODE_SETUP_TEMPLATE.md](CLAUDE_CODE_SETUP_TEMPLATE.md) - General Rails setup
 
 ---
 

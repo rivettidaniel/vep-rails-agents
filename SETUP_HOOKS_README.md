@@ -372,15 +372,14 @@ This sets up global protections to:
 
 ### Q: Where's the documentation for Claude Code hooks?
 
-**A:** See [CLAUDE_CODE_SETUP_TEMPLATE.md](CLAUDE_CODE_SETUP_TEMPLATE.md) for comprehensive documentation on hooks, including Phase 3: Security Hooks.
+**A:** See the official [Claude Code hooks documentation](https://code.claude.com/docs/en/hooks) for the full hook reference (events, matchers, exit codes).
 
 ---
 
 ## Support
 
 - **Issues:** Report bugs at [GitHub Issues](https://github.com/rivettidaniel/vep-rails-agents/issues)
-- **Questions:** Check [CLAUDE_CODE_SETUP_TEMPLATE.md](CLAUDE_CODE_SETUP_TEMPLATE.md) Phase 3
-- **Manual Setup:** See [CLAUDE_CODE_SETUP_TEMPLATE.md](CLAUDE_CODE_SETUP_TEMPLATE.md) for step-by-step instructions
+- **Questions / Manual Setup:** See [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md)
 
 ---
 
