@@ -112,6 +112,7 @@ end
 | Full Pundit reference (ApplicationPolicy, Scope, matchers, TDD) | `authorization-pundit` skill |
 | Service object that enforces authorization internally | `rails-service-object` skill |
 | TDD workflow for building the policy | `tdd-cycle` skill |
+| Tenant isolation in scopes and record checks (`account_id`) | `multi-tenancy` skill |
 
 ### Policy vs Other Authorization Approaches — Quick Decide
 

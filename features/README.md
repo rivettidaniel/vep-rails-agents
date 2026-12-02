@@ -331,6 +331,7 @@ Long projects suffer from "context rot" - decisions, blockers, and architectural
 | `/vep-init` | Initialize all planning files for a new project |
 | `/vep-wave` | Execute one wave of parallel tasks from PHASE_PLAN.md |
 | `/vep-state` | Update STATE.md at end of session |
+| `/vep-resume` | Restore context at the start of a session |
 
 ### How VEP Relates to Feature Templates
 

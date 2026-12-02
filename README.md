@@ -118,7 +118,7 @@ A curated collection of specialized AI agents for Rails development, organized i
 3. **VEP Planning System** - State-persistent project planning with wave-based parallel execution
 4. **Skills Library** - Reusable knowledge modules for specific Rails patterns and technologies
 
-> **New:** Use this project's 41 agents and 56 skills in your IDE:
+> **New:** Use this project's 41 agents and 57 skills in your IDE:
 > - **Claude Code:** [Claude Code Project Guide](CLAUDE_CODE_PROJECT_GUIDE.md) — use `/vep-feature` to spec + plan any feature and generate a wave-structured PHASE_PLAN.
 > - **Cursor:** [Cursor Setup Guide](CURSOR_SETUP.md) — install with `--cursor` and use the same agents as subagents and skills in Cursor Agent.
 
@@ -292,6 +292,7 @@ VEP (Venezuelan Execution Protocol) replaces manual orchestration with a state-p
 4. /vep-wave 2-4 → implementation (GREEN) — migrations, models, services, controllers
 5. /vep-wave 5-6 → refactor + QA — lint, security, review
 6. /vep-state    → save session state, ADRs, and "Context for Next Session" block
+7. /vep-resume   → next session: restore context, check it against git, get the next action
 ```
 
 Feature specification agents are called automatically by `/vep-feature`:
@@ -348,6 +349,7 @@ Skills are focused knowledge documents that contain:
 #### Authentication & Authorization
 - **`authentication-flow`** - Rails 8 built-in authentication
 - **`authorization-pundit`** - Pundit policies and permissions
+- **`multi-tenancy`** - Row-level tenancy with `account_id`, `current_account`, Pundit scopes, isolation specs
 
 #### Data & Storage
 - **`database-migrations`** - Safe, reversible migrations
@@ -482,12 +484,12 @@ All agents follow best practices from GitHub's analysis:
 
 **Quick Start:** [CLAUDE_CODE_PROJECT_GUIDE.md](CLAUDE_CODE_PROJECT_GUIDE.md)
 
-This guide shows how to use the **41 agents** and **56 skills** in this project:
+This guide shows how to use the **41 agents** and **57 skills** in this project:
 
 - **Specialist Agents (36)** - Testing, implementation, frontend, quality, design patterns, event-driven architecture
 - **Feature Spec Agents (3)** - Specification, planner, reviewer
-- **VEP Planning System** - `/vep-init`, `/vep-feature`, `/vep-wave`, `/vep-state`
-- **Skills (56)** - Architecture patterns, Hotwire, design patterns, event-driven systems, Rails best practices, and more
+- **VEP Planning System** - `/vep-init`, `/vep-feature`, `/vep-wave`, `/vep-state`, `/vep-resume`
+- **Skills (57)** - Architecture patterns, Hotwire, design patterns, event-driven systems, Rails best practices, and more
 - **Workflow Examples** - From simple features to complex multi-phase projects
 
 ### Cursor
@@ -506,6 +508,16 @@ These agents are designed to be customized. Feel free to:
 - Add project-specific commands
 - Include custom validation rules
 - Extend with your own coding standards
+
+### Before opening a pull request
+
+```bash
+bin/vep-lint
+```
+
+`bin/vep-lint` checks that agents, skills and docs agree with each other: frontmatter, skills that agents declare, `@agent` and skill references, relative links, the agent/skill totals quoted in the docs, and stale APIs in example code. It needs Ruby and no gems. CI runs it on every pull request.
+
+Each offense is printed as `path:line: [rule] message`. To accept a line on purpose, add `vep-lint:ignore` to it.
 
 ## Credits
 

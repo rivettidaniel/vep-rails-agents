@@ -69,4 +69,4 @@ Next action: [first thing to do next session]
 5. Update `planning/ROADMAP.md` with completed PRs and phase status
 6. Update `planning/STATE.md` with ADRs, blockers, and session log
 7. Generate "Context for Next Session" block
-8. Tell user to copy that block for the next session
+8. Tell user to start the next session with `/vep-resume`, which reads that block (it can also be pasted by hand)

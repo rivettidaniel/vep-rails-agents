@@ -118,6 +118,7 @@ config.force_ssl = true  # ✅ required
 | Auditing strong parameters and CSRF | `rails-controller` skill |
 | Writing security-focused specs | `tdd-cycle` skill |
 | Auditing login, sessions, password reset flows | `authentication-flow` skill |
+| Auditing cross-account access (IDOR, unscoped `find`, global cache keys) | `multi-tenancy` skill |
 
 ### Quick Decide — OWASP Vulnerability Class
 

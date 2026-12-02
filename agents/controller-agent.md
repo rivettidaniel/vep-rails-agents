@@ -135,3 +135,4 @@ end
 | Mapping service Failure atoms → HTTP responses (ErrorsHandler) | `service-composition-patterns` skill |
 | `rescue_from`, custom exceptions, Sentry, standard JSON error shape | `error-handling-patterns` skill |
 | HTTP caching (`stale?`, `fresh_when`) and fragment cache keys | `caching-strategies` skill |
+| Tenant-scoped lookups (`current_account.records.find`) and isolation specs | `multi-tenancy` skill |

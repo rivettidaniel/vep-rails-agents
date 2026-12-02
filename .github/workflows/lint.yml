@@ -1,0 +1,30 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  vep-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Check agents, skills and docs
+        run: bin/vep-lint
+
+      - name: Test the linter
+        run: |
+          gem install rspec -v "~> 3.13" --no-document
+          rspec spec/vep_lint_spec.rb
+
+      - name: Check installer syntax
+        run: bash -n install.sh && bash -n setup-hooks.sh

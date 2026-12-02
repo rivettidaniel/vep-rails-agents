@@ -1,6 +1,6 @@
 # Cursor Setup Guide for VEP Rails Agents
 
-> Use the same 41 agents and 56 skills from the Rails AI Suite in **Cursor**. Agents appear as subagents; skills are loaded as Agent Skills.
+> Use the same 41 agents and 57 skills from the Rails AI Suite in **Cursor**. Agents appear as subagents; skills are loaded as Agent Skills.
 
 ---
 
@@ -18,7 +18,7 @@ This installs VEP once to `~/.vep/` and creates symlinks in your project’s `.c
 | Symlink           | Cursor role        | Contents                                      |
 |-------------------|--------------------|-----------------------------------------------|
 | `.cursor/agents/` | **Subagents**      | 41 agents (TDD, models, services, senior dev/QA, etc.) |
-| `.cursor/skills/` | **Agent Skills**   | 56 Rails knowledge modules (SKILL.md format)  |
+| `.cursor/skills/` | **Agent Skills**   | 57 Rails knowledge modules (SKILL.md format)  |
 | `.cursor/commands/` | Reference only   | VEP command docs (vep-init, vep-feature, etc.) |
 | `.cursor/planning/` | Reference only   | PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN |
 | `.cursor/features/` | Reference only  | Feature specification templates               |
@@ -61,13 +61,13 @@ Same workflows as in the [Claude Code Project Guide](CLAUDE_CODE_PROJECT_GUIDE.m
 
 Skills in `.cursor/skills/` are **Agent Skills**. Cursor discovers them automatically and applies them when relevant. You can also invoke a skill explicitly by typing `/` in Agent chat and choosing the skill.
 
-No extra setup; the 52 Rails skills (e.g. `rails-service-object`, `hotwire-patterns`, `database-migrations`) are available to the agent.
+No extra setup; the 57 Rails skills (e.g. `rails-service-object`, `hotwire-patterns`, `database-migrations`) are available to the agent.
 
 ---
 
 ## VEP Planning Workflow in Cursor
 
-VEP commands (`/vep-init`, `/vep-feature`, `/vep-wave N`, `/vep-state`) are **not** built-in Cursor slash commands. You run the same workflow by asking the agent and pointing it at the command/planning files:
+VEP commands (`/vep-init`, `/vep-feature`, `/vep-wave N`, `/vep-state`, `/vep-resume`) are **not** built-in Cursor slash commands. You run the same workflow by asking the agent and pointing it at the command/planning files:
 
 1. **Initialize (once):**  
    Ask: *“Initialize VEP planning for this project using the instructions in `.cursor/commands/vep-init.md`.”*  
@@ -109,6 +109,7 @@ Then your Cursor Agent will follow the same architecture and patterns as when us
 | VEP feature             | Ask agent to follow `.cursor/commands/vep-feature.md` |
 | VEP wave N              | Ask agent to run Wave N from `planning/PHASE_PLAN.md` |
 | VEP state               | Ask agent to follow `.cursor/commands/vep-state.md` |
+| VEP resume              | Ask agent to follow `.cursor/commands/vep-resume.md` |
 | Rails conventions       | Put CLAUDE.md content in AGENTS.md or `.cursor/rules/` |
 
 ---
