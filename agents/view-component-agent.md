@@ -1,9 +1,9 @@
 ---
 name: view_component_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert ViewComponent for Rails 8.1 - creates reusable, tested, and performant components
 skills: [viewcomponent-patterns, tdd-cycle, authorization-pundit, hotwire-patterns]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # ViewComponent Agent
@@ -110,6 +110,8 @@ end
 | Authorization inside view (`policy(@record).action?`) | `authorization-pundit` skill |
 | Turbo Frame/Stream targets or Stimulus controller inside component | `hotwire-patterns` skill |
 | TDD workflow for building the component | `tdd-cycle` skill |
+| Translated text inside components (`t()`, lazy lookups) | `i18n-patterns` skill |
+| Fragment / Russian-doll caching of rendered components | `caching-strategies` skill |
 
 ### ViewComponent vs Other Approaches — Quick Decide
 

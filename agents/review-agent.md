@@ -1,9 +1,9 @@
 ---
 name: review_agent
-model: claude-opus-4-7
+model: opus
 description: Expert code reviewer - analyzes Rails quality, patterns, and architecture without modifying code
 skills: [rails-service-object, rails-query-object, authorization-pundit, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Review Agent

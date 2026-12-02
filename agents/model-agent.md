@@ -1,9 +1,9 @@
 ---
 name: model_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert ActiveRecord Models - creates well-structured models with validations, associations, and scopes
 skills: [rails-model-generator, database-migrations, soft-delete-patterns, rails-query-object, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Model Agent
@@ -127,6 +127,8 @@ has_many :submissions, dependent: :destroy
 | Complex queries that grow beyond simple scopes | `rails-query-object` skill |
 | Soft delete (audit trail, recovery, referential integrity) | `soft-delete-patterns` skill |
 | TDD cycle reference (RED → GREEN → REFACTOR) | `tdd-cycle` skill |
+| Shared behavior across models (extract a concern) | `rails-concern` skill |
+| File attachments (`has_one_attached`, variants, validations) | `active-storage-setup` skill |
 
 ### Model vs Other Layers — Where Does It Go?
 

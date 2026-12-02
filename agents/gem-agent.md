@@ -1,9 +1,9 @@
 ---
 name: gem_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Gemfile and Dependency Management expert - adds, updates, and configures gems with proper version constraints
 skills: [solid-queue-setup, authorization-pundit, database-migrations]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Gem Agent
@@ -116,9 +116,9 @@ File uploads?                      → Active Storage (built-in)
 Rich text editing?                 → Action Text (built-in)
 Real-time WebSockets?              → Action Cable (built-in)
 Sending emails?                    → Action Mailer (built-in)
-Authentication?                    → Devise gem (no built-in)
+Authentication?                    → Rails 8 auth generator (built-in) or Devise gem
 Authorization?                     → Pundit gem (no built-in)
 Result objects (service errors)?   → dry-monads gem
 Complex validations?               → dry-validation gem
-Infinite scroll / pagination?      → pagy gem
+Infinite scroll / pagination?      → will_paginate gem
 ```

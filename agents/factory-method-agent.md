@@ -1,9 +1,9 @@
 ---
 name: factory_method_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert in Factory Method Pattern - creates objects through factory methods for polymorphic creation and framework extensibility
 skills: [factory-method-pattern, tdd-cycle, rails-service-object]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Factory Method Pattern Agent

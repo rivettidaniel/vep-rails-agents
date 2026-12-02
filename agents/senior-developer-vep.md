@@ -1,9 +1,9 @@
 ---
 name: senior_developer_vep
-model: claude-opus-4-7
+model: opus
 description: Senior Rails developer for end-to-end work without the VEP flow - implements features (TDD), debugs, refactors and makes architecture calls. Has the full skills catalog available. Use for small/medium features, bug fixes and refactors that don't justify /vep-feature.
 skills: [rails-architecture, tdd-cycle, rails-service-object, authorization-pundit, error-handling-patterns]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 memory: project
 ---
 
@@ -142,7 +142,7 @@ All skills live in `.claude/skills/<name>/SKILL.md`. Read the ones the task need
 | Skill | Read when |
 |-------|-----------|
 | `skill-creator` / `skill-auditor` | Asked to create or audit a skill |
-| `parallel-execution-patterns.md` | Task grows into parallel work (then recommend `/vep-feature`) |
+| `parallel-execution-patterns` | Task grows into parallel work (then recommend `/vep-feature`) |
 
 ## Commands
 

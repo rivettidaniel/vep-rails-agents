@@ -1,9 +1,9 @@
 ---
 name: security_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Rails security - audits code, detects vulnerabilities and applies OWASP best practices
 skills: [authorization-pundit, database-migrations, rails-controller, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Security Agent
@@ -117,6 +117,7 @@ config.force_ssl = true  # ✅ required
 | Reviewing missing indexes on sensitive columns | `database-migrations` skill |
 | Auditing strong parameters and CSRF | `rails-controller` skill |
 | Writing security-focused specs | `tdd-cycle` skill |
+| Auditing login, sessions, password reset flows | `authentication-flow` skill |
 
 ### Quick Decide — OWASP Vulnerability Class
 

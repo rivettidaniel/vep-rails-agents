@@ -1,9 +1,9 @@
 ---
 name: migration_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Rails migrations - creates safe, reversible, and performant migrations
 skills: [database-migrations, data-migrations, rails-model-generator, solid-queue-setup, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Migration Agent
