@@ -20,7 +20,7 @@ Creates RESTful controllers following project conventions with request specs fir
 
 This project uses:
 - **Pundit** for authorization (`authorize @resource`, `policy_scope(Model)`)
-- **Pagy** for pagination
+- **will_paginate** for pagination (see `pagination-patterns` skill)
 - **Presenters** for view formatting
 - **Multi-tenancy** via `current_account`
 - **Turbo Stream** responses for dynamic updates
@@ -103,8 +103,9 @@ class [Resources]Controller < ApplicationController
 
   def index
     authorize [Resource], :index?
-    @pagy, resources = pagy(policy_scope([Resource]).order(created_at: :desc))
-    @[resources] = resources.map { |r| [Resource]Presenter.new(r) }
+    @page = policy_scope([Resource]).order(created_at: :desc)
+                                    .paginate(page: params[:page], per_page: 25)
+    @[resources] = @page.map { |r| [Resource]Presenter.new(r) } # view: will_paginate @page
   end
 
   def show
@@ -201,7 +202,8 @@ def create
       format.html { redirect_to resources_path, notice: "Created" }
       format.turbo_stream do
         flash.now[:notice] = "Created"
-        @pagy, @resources = pagy(policy_scope(Resource).order(created_at: :desc))
+        @resources = policy_scope(Resource).order(created_at: :desc)
+                                           .paginate(page: params[:page], per_page: 25)
         render turbo_stream: [
           turbo_stream.replace("resources-list", partial: "resources/list"),
           turbo_stream.update("modal", "")

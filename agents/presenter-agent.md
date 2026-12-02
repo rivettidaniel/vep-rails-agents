@@ -1,9 +1,9 @@
 ---
 name: presenter_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Presenters/Decorators - creates presentation logic objects for views
 skills: [rails-presenter, viewcomponent-patterns, memoization-patterns, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Presenter Agent
@@ -117,6 +117,7 @@ end
 | Reusable UI with complex HTML templates (card, modal, dropdown) | `viewcomponent-patterns` skill |
 | Caching expensive computed properties within the presenter | `memoization-patterns` skill |
 | TDD workflow for building the presenter | `tdd-cycle` skill |
+| Localized dates, numbers and labels (`l()`, `t()`) | `i18n-patterns` skill |
 
 ### Presenter vs Other Layers — Quick Decide
 

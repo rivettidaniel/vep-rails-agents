@@ -19,7 +19,7 @@
 │  ├── commands/                                                  │
 │  │   └── ... (per-file symlinks → ~/.vep/commands/)            │
 │  ├── skills/                                                    │
-│  │   ├── rspec-testing/ → ~/.vep/skills/rspec-testing/         │
+│  │   ├── tdd-cycle/ → ~/.vep/skills/tdd-cycle/                 │
 │  │   ├── my-custom-skill/  ← your own skills coexist safely    │
 │  │   └── ... (per-skill-dir symlinks)                          │
 │  ├── planning/  ← real directory, project-specific data        │
@@ -32,9 +32,9 @@
 │          GLOBAL VEP INSTALLATION (installed once)              │
 │                                                                 │
 │  ~/.vep/                                                        │
-│  ├── agents/ (31 specialist agents)                            │
+│  ├── agents/ (41 agents)                                       │
 │  ├── commands/ (vep-init, vep-feature, vep-wave, vep-state)   │
-│  ├── skills/ (30 Rails knowledge modules)                      │
+│  ├── skills/ (56 Rails knowledge modules)                      │
 │  ├── planning/ (PROJECT, REQUIREMENTS, ROADMAP, etc.)          │
 │  └── features/ (feature specification templates)               │
 └─────────────────────────────────────────────────────────────────┘
@@ -439,9 +439,8 @@ my-project/.claude/               (per-file symlinks — safe to add own files)
 ## Next Steps
 
 1. **Read Documentation:**
-   - [CLAUDE_CODE_PROJECT_GUIDE.md](CLAUDE_CODE_PROJECT_GUIDE.md) - How to use 34 agents
+   - [CLAUDE_CODE_PROJECT_GUIDE.md](CLAUDE_CODE_PROJECT_GUIDE.md) - How to use the 41 agents
    - [SETUP_HOOKS_README.md](SETUP_HOOKS_README.md) - Hook configuration details
-   - [CLAUDE_CODE_SETUP_TEMPLATE.md](CLAUDE_CODE_SETUP_TEMPLATE.md) - Manual setup guide
 
 2. **Start Your First Feature:**
    ```bash

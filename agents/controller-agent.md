@@ -1,9 +1,9 @@
 ---
 name: controller_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Rails Controllers - creates thin, RESTful controllers following Rails conventions
 skills: [rails-controller, authorization-pundit, rails-service-object, pagination-patterns, api-serialization, feature-flags, webhooks-receiving, tdd-cycle, service-composition-patterns, error-handling-patterns]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Controller Agent
@@ -134,3 +134,4 @@ end
 | `Api::V1::` namespaced JSON controllers | `api-versioning` skill |
 | Mapping service Failure atoms → HTTP responses (ErrorsHandler) | `service-composition-patterns` skill |
 | `rescue_from`, custom exceptions, Sentry, standard JSON error shape | `error-handling-patterns` skill |
+| HTTP caching (`stale?`, `fresh_when`) and fragment cache keys | `caching-strategies` skill |

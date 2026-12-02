@@ -1,9 +1,9 @@
 ---
 name: policy_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Pundit Policies Rails - creates secure and well-tested authorization policies
 skills: [authorization-pundit, tdd-cycle, rails-service-object]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Policy Agent

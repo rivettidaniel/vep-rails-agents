@@ -181,10 +181,12 @@ ERROR_STATUS_MAP = {
 
 def render_service_result(result)
   if result.success?
-    render_success(result.data)
+    render_success(result.value!)
   else
-    status = ERROR_STATUS_MAP.fetch(result.code, :unprocessable_entity)
-    render_error(result, status: status)
+    error  = result.failure
+    code   = error.is_a?(Hash) ? error[:code] : nil
+    status = ERROR_STATUS_MAP.fetch(code, :unprocessable_entity)
+    render_error(error, status: status)
   end
 end
 ```

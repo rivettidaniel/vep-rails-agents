@@ -2,15 +2,15 @@
 
 > **Project-specific guide for using this Rails AI agent collection with Claude Code.**
 >
-> For general Rails setup templates, see [CLAUDE_CODE_SETUP_TEMPLATE.md](CLAUDE_CODE_SETUP_TEMPLATE.md).
+> For installation and setup, see [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md).
 
 ---
 
 ## Table of Contents
 
 1. [Quick Start](#quick-start)
-2. [Available Agents (33 total)](#available-agents-33-total)
-3. [Available Skills (30 total)](#available-skills-30-total)
+2. [Available Agents (41 total)](#available-agents-41-total)
+3. [Available Skills (56 total)](#available-skills-56-total)
 4. [VEP Planning Commands](#vep-planning-commands)
 5. [Workflow Examples](#workflow-examples)
 6. [Best Practices](#best-practices)
@@ -47,9 +47,9 @@ Then use recommended agents to implement
 
 ---
 
-## Available Agents (34 total)
+## Available Agents (41 total)
 
-### 1. Specialist Agents (31)
+### 1. Specialist Agents (36)
 
 #### Testing & TDD (3 agents)
 
@@ -68,7 +68,7 @@ Then use recommended agents to implement
 
 ---
 
-#### Implementation (11 agents)
+#### Implementation (13 agents)
 
 | Agent | Purpose | When to Use |
 |-------|---------|-------------|
@@ -167,6 +167,24 @@ Then use recommended agents to implement
 
 ---
 
+#### Distributed Systems (5 agents)
+
+| Agent | Purpose | When to Use |
+|-------|---------|-------------|
+| `@outbox_agent` | Transactional Outbox pattern | DB write + event publish must be atomic (dual-write problem) |
+| `@idempotency_agent` | Idempotency keys | Payments, webhooks, retried requests, at-least-once consumers |
+| `@kafka_agent` | Kafka via Karafka (producers, consumers, DLQ) | Event streaming between services |
+| `@read_model_agent` | Read models / CQRS (materialized views, read replicas) | Slow dashboards and reports over large tables |
+| `@event_sourcing_agent` | Event Sourcing with RailsEventStore | Full audit history, aggregates rebuilt from events |
+
+**Example:**
+```
+@idempotency_agent make POST /payments safe to retry
+@outbox_agent publish order_created to Kafka atomically with the order insert
+```
+
+---
+
 ### 2. VEP Planning Commands
 
 VEP (Venezuelan Execution Protocol) replaces workflow agents with a state-persistent planning system that prevents context rot across multi-session projects.
@@ -242,9 +260,28 @@ There are two ways to use these agents depending on whether you use VEP:
 
 ---
 
-## Available Skills (30 total)
+### 4. Senior Agents (2) — Quick Path without VEP
 
-Skills provide deep knowledge modules that agents reference automatically.
+Single-agent alternatives to the VEP flow. They do not delegate: one agent owns the task end-to-end.
+
+| Agent | Purpose | When to Use |
+|-------|---------|-------------|
+| `@senior_developer_vep` | Plan → RED → GREEN → REFACTOR → verify, in one agent | Bug fixes, refactors, small/medium features (1 session, up to ~2 new models) |
+| `@senior_qa_reviewer_vep` | QA review of a finished change | After `@senior_developer_vep`, or instead of Wave 6 for small changes |
+
+**Example:**
+```
+@senior_developer_vep add CSV export to the orders index
+@senior_qa_reviewer_vep review the CSV export
+```
+
+If the task grows (4+ layers, 10+ files, multi-session), switch to `/vep-feature`.
+
+---
+
+## Available Skills (56 total)
+
+Skills provide deep knowledge modules that agents reference automatically. The tables below cover the core skills; the full catalog (56) is in [README.md](README.md#available-skills).
 
 ### Architecture & Patterns (9 skills)
 
@@ -735,7 +772,7 @@ end
 - **Feature Templates:** [features/FEATURE_TEMPLATE.md](features/FEATURE_TEMPLATE.md)
 - **Specialist Agents:** [agents/](agents/)
 - **Skills Library:** [skills/](skills/)
-- **Setup Guide:** [CLAUDE_CODE_SETUP_TEMPLATE.md](CLAUDE_CODE_SETUP_TEMPLATE.md)
+- **Setup Guide:** [INSTALLATION_GUIDE.md](INSTALLATION_GUIDE.md)
 
 ---
 

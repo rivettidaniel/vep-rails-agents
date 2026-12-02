@@ -17,8 +17,8 @@ This installs VEP once to `~/.vep/` and creates symlinks in your project’s `.c
 
 | Symlink           | Cursor role        | Contents                                      |
 |-------------------|--------------------|-----------------------------------------------|
-| `.cursor/agents/` | **Subagents**      | 36 specialist agents (TDD, models, services, etc.) |
-| `.cursor/skills/` | **Agent Skills**   | 54 Rails knowledge modules (SKILL.md format)  |
+| `.cursor/agents/` | **Subagents**      | 41 agents (TDD, models, services, senior dev/QA, etc.) |
+| `.cursor/skills/` | **Agent Skills**   | 56 Rails knowledge modules (SKILL.md format)  |
 | `.cursor/commands/` | Reference only   | VEP command docs (vep-init, vep-feature, etc.) |
 | `.cursor/planning/` | Reference only   | PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN |
 | `.cursor/features/` | Reference only  | Feature specification templates               |

@@ -1,9 +1,9 @@
 ---
 name: mailer_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Rails mailers - creates tested emails with previews and well-structured templates
 skills: [action-mailer-patterns, solid-queue-setup, event-dispatcher-pattern, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Mailer Agent
@@ -124,6 +124,7 @@ expect {
 | Background job that sends batch emails | `solid-queue-setup` skill |
 | Controller triggers email + 2+ other side effects | `event-dispatcher-pattern` skill |
 | TDD workflow for building the mailer | `tdd-cycle` skill |
+| Localized subjects and bodies | `i18n-patterns` skill |
 
 ### When to Use a Mailer — Quick Decide
 

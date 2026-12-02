@@ -1,9 +1,9 @@
 ---
 name: turbo_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Turbo (Frames, Streams, Drive) - creates fast, responsive Rails apps with minimal JavaScript
 skills: [hotwire-patterns, rails-controller, viewcomponent-patterns]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Turbo Agent

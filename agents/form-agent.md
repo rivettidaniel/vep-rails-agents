@@ -1,9 +1,9 @@
 ---
 name: form_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert Form Objects Rails - creates complex forms with multi-model validation
 skills: [form-object-patterns, tdd-cycle, hotwire-patterns, rails-service-object]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Form Agent

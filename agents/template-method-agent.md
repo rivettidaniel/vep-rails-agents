@@ -1,9 +1,9 @@
 ---
 name: template_method_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert in Template Method Pattern - defines algorithm skeleton with customizable steps for imports, exports, and multi-step processes
 skills: [template-method-pattern, rails-service-object, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Template Method Pattern Agent

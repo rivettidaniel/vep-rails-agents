@@ -27,11 +27,11 @@ class EventsController < ApplicationController
 
       if result.success?
         # 4. Background job for notifications
-        EventCreatedJob.perform_later(result.data.id)
+        EventCreatedJob.perform_later(result.value!.id)
 
-        redirect_to result.data, notice: t(".success")
+        redirect_to result.value!, notice: t(".success")
       else
-        flash.now[:alert] = result.error
+        flash.now[:alert] = result.failure
         render :new, status: :unprocessable_entity
       end
     else

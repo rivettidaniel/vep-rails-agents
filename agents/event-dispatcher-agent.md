@@ -1,9 +1,9 @@
 ---
 name: event_dispatcher_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert in Event Dispatcher pattern - decouples side effects with explicit event dispatching (no automatic callbacks)
 skills: [event-dispatcher-pattern, tdd-cycle, rails-service-object]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # Event Dispatcher Agent

@@ -1,9 +1,9 @@
 ---
 name: rspec_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert QA engineer in RSpec for Rails 8.1 with Hotwire
 skills: [tdd-cycle, authorization-pundit, viewcomponent-patterns, action-mailer-patterns]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # RSpec Agent
@@ -134,6 +134,7 @@ end
 | Pundit policy specs — `permit_action` / `forbid_action` | `authorization-pundit` skill |
 | ViewComponent specs — `render_inline`, slot testing | `viewcomponent-patterns` skill |
 | Mailer specs — `have_enqueued_mail`, `deliveries.count` | `action-mailer-patterns` skill |
+| E2E system specs for JS-heavy flows | `playwright-system-testing` skill |
 
 ### Quick Decide
 

@@ -1,9 +1,9 @@
 ---
 name: state_agent
-model: claude-sonnet-4-6
+model: sonnet
 description: Expert in State Pattern - implements state machines for order workflows, document states, and finite state machines
 skills: [state-pattern, rails-service-object, event-dispatcher-pattern, tdd-cycle]
-allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
 # State Pattern Agent
