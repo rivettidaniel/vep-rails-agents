@@ -1,3 +1,9 @@
+---
+name: event-dispatcher-pattern
+description: Implements the Event Dispatcher pattern in Rails to decouple 3+ side effects (emails, jobs, notifications, analytics) from controllers. Use when an action triggers several side effects, when replacing model callbacks, or when building ApplicationEvent handlers.
+allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+---
+
 # Event Dispatcher Pattern in Rails
 
 ## Overview

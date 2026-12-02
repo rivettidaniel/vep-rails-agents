@@ -78,7 +78,7 @@ RSpec.describe Orders::CreateService do
 
       it "returns the order" do
         result = service.call(**params)
-        expect(result.data).to be_a(Order)
+        expect(result.value!).to be_a(Order)
       end
     end
 

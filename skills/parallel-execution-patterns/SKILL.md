@@ -1,6 +1,7 @@
 ---
-skill: parallel-execution-patterns
-description: Comprehensive guide to parallel execution patterns, dependency analysis, and wave-based orchestration for maximizing development speed
+name: parallel-execution-patterns
+description: Parallel execution patterns, dependency analysis, and wave-based orchestration for dispatching multiple agents in one message. Use when planning /vep-wave tasks, splitting a feature into independent tasks, or deciding what can run simultaneously.
+allowed-tools: Read, Glob, Grep
 ---
 
 # Parallel Execution Patterns
@@ -57,14 +58,20 @@ Parallel execution reduces development time by 40-60% by identifying and executi
 - `@review_agent` - Code quality review (SOLID, patterns)
 - `@security_agent` - Security audit (Brakeman, vulnerabilities)
 
-### Architecture
+### Architecture & Distributed Systems
 - `@packwerk_agent` - Package boundaries (modularization)
+- `@outbox_agent` - Transactional Outbox (atomic DB write + event publish)
+- `@idempotency_agent` - Idempotency keys (payments, webhooks, retries)
+- `@kafka_agent` - Kafka producers/consumers (Karafka)
+- `@read_model_agent` - Read models / CQRS (materialized views)
+- `@event_sourcing_agent` - Event Sourcing (RailsEventStore)
 
-### Orchestrators (use for complex multi-agent coordination)
-- `@senior_developer_vep` - Coordinates multiple agents (TDD workflow)
-- `@senior_qa_reviewer_vep` - Coordinates QA review agents
+### Support
+- `@gem_agent` - Gemfile changes (run alone — Gemfile.lock conflicts)
+- `@implementation_agent` - General implementation tasks
 
-**Total:** 29 specialist agents + 2 orchestrators
+**Not for wave dispatch:** `@senior_developer_vep` and `@senior_qa_reviewer_vep` are single-agent
+alternatives to the VEP flow (they do not delegate). Orchestration is done by `/vep-wave`.
 
 ---
 
@@ -356,9 +363,7 @@ All test files are independent, execute simultaneously.
 **Scenario:** Comprehensive code review
 
 ```ruby
-@senior_qa_reviewer_vep
-
-Coordinate QA review in PARALLEL:
+Run QA review in PARALLEL:
 
 1. @security_agent - Security audit:
    - Brakeman scan
@@ -849,8 +854,8 @@ Verification: [commands]
 
 ## Resources
 
-- **Workflow Agent:** `parallel-execution-orchestrator.md`
-- **Example Features:** Check `/doc/features/*-PARALLEL-EXECUTION.md` files
+- **Wave orchestration:** `/vep-wave` command (dispatches one wave in a single message)
+- **Task format:** `planning/PHASE_PLAN.md` (XML tasks with `depends_on` and `<verification>`)
 - **Dependency Analysis Tools:** Mermaid diagrams, dependency tables
 
 ---

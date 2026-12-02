@@ -274,29 +274,30 @@ RSpec.describe PostSerializer do
   let(:author) { create(:user, name: "Alice") }
   let(:post)   { create(:post, title: "Hello", status: "published", author: author) }
 
-  subject(:json) { JSON.parse(described_class.render(post, view: :detail)) }
+  # render_as_hash skips the JSON round-trip — keys are symbols
+  subject(:hash) { described_class.render_as_hash(post, view: :detail) }
 
   it "includes expected fields" do
-    expect(json).to include(
-      "id"     => post.id,
-      "title"  => "Hello",
-      "status" => "published"
+    expect(hash).to include(
+      id:     post.id,
+      title:  "Hello",
+      status: "published"
     )
   end
 
   it "includes author association" do
-    expect(json["author"]).to include("name" => "Alice")
+    expect(hash[:author]).to include(name: "Alice")
   end
 
   it "excludes sensitive fields" do
-    expect(json).not_to have_key("body_raw")
+    expect(hash).not_to have_key(:body_raw)
   end
 
   describe "summary view" do
-    subject(:json) { JSON.parse(described_class.render(post, view: :summary)) }
+    subject(:hash) { described_class.render_as_hash(post, view: :summary) }
 
     it "omits heavy fields" do
-      expect(json).not_to have_key("body")
+      expect(hash).not_to have_key(:body)
     end
   end
 end
