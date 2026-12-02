@@ -1,0 +1,362 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Consistency checks for the agent and skill library.
+#
+# This repo is Markdown only, so nothing else fails when agents, skills and
+# docs drift apart. Run it before committing; CI runs it on every pull request.
+#
+#   bin/vep-lint              # check this repo
+#   bin/vep-lint path/to/repo # check another checkout
+#
+# Exit status: 0 when clean, 1 when there are offenses.
+# To accept a line on purpose, add `vep-lint:ignore` to it.
+
+module VepLint
+  IGNORE = "vep-lint:ignore"
+
+  Offense = Struct.new(:path, :line, :rule, :message) do
+    def to_s = "#{path}:#{line}: [#{rule}] #{message}"
+  end
+
+  # A text file with optional frontmatter. The frontmatter parser is line-based
+  # on purpose: several descriptions contain ": " and are not valid YAML.
+  class Doc
+    FRONTMATTER = /\A---\n(.*?)\n---\n/m
+    FENCE = /^\s*(```|~~~)/
+
+    attr_reader :path, :text
+
+    def initialize(root, path)
+      @path = path
+      @text = File.read(File.join(root, path))
+    end
+
+    def frontmatter
+      return @frontmatter if defined?(@frontmatter)
+
+      block = text[FRONTMATTER, 1]
+      @frontmatter = block&.scan(/^([A-Za-z-]+):[ \t]*(.*)$/)&.to_h
+    end
+
+    def list(key)
+      frontmatter.fetch(key, "").delete("[]").split(",").map(&:strip).reject(&:empty?)
+    end
+
+    def body = text.sub(FRONTMATTER, "")
+
+    def line_of(pattern)
+      (text.lines.index { |line| line.match?(pattern) } || 0) + 1
+    end
+
+    # Yields each line with its number and whether it sits inside a code fence.
+    def each_line
+      in_code = false
+      text.each_line.with_index(1) do |line, number|
+        fence = line.match?(FENCE)
+        yield line, number, in_code && !fence
+        in_code = !in_code if fence
+      end
+    end
+  end
+
+  class Repo
+    attr_reader :root
+
+    def initialize(root)
+      @root = root
+    end
+
+    def glob(pattern) = Dir.glob(pattern, base: root).sort
+
+    def exist?(path) = File.exist?(File.join(root, path))
+
+    def doc(path) = Doc.new(root, path)
+
+    def agents = @agents ||= glob("agents/*.md").map { |path| doc(path) }
+
+    def agent_names = agents.filter_map { |agent| agent.frontmatter&.fetch("name", nil) }
+
+    def skill_names = @skill_names ||= glob("skills/*/").map { |path| File.basename(path) }
+
+    def markdown = @markdown ||= glob("**/*.md").map { |path| doc(path) }
+  end
+
+  class Check
+    attr_reader :repo, :offenses
+
+    def self.call(repo) = new(repo).tap(&:run).offenses
+
+    def initialize(repo)
+      @repo = repo
+      @offenses = []
+    end
+
+    private
+
+    def flag(rule, path, line, message)
+      offenses << Offense.new(path, line, rule, message)
+    end
+  end
+
+  class SkillChecks < Check
+    def run
+      loose_files
+      repo.skill_names.each { |name| check(name) }
+      orphans
+    end
+
+    private
+
+    def loose_files
+      repo.glob("skills/*").each do |path|
+        next if File.directory?(File.join(repo.root, path))
+
+        flag("skill-structure", path, 1,
+             "loose file: install.sh links only skills/<name>/ directories, move it to skills/<name>/SKILL.md")
+      end
+    end
+
+    def check(name)
+      path = "skills/#{name}/SKILL.md"
+      return flag("skill-structure", "skills/#{name}", 1, "missing SKILL.md") unless repo.exist?(path)
+
+      meta = repo.doc(path).frontmatter
+      return flag("skill-frontmatter", path, 1, "missing frontmatter (name, description)") unless meta
+
+      flag("skill-frontmatter", path, 2, "name is '#{meta['name']}', expected '#{name}'") unless meta["name"] == name
+      flag("skill-frontmatter", path, 1, "missing description") if meta["description"].to_s.empty?
+    end
+
+    def orphans
+      repo.skill_names.each do |name|
+        next if repo.agents.any? { |agent| agent.text.include?("`#{name}`") || declared?(agent, name) }
+
+        flag("orphan-skill", "skills/#{name}/SKILL.md", 1, "no agent references this skill")
+      end
+    end
+
+    def declared?(agent, name) = agent.frontmatter && agent.list("skills").include?(name)
+  end
+
+  class AgentChecks < Check
+    MODELS = %w[sonnet opus haiku inherit].freeze
+    RULE = "agent-frontmatter"
+
+    def run
+      repo.agents.each do |agent|
+        next flag(RULE, agent.path, 1, "missing frontmatter") unless agent.frontmatter
+
+        required(agent)
+        tools(agent)
+        model(agent)
+        skills(agent)
+      end
+    end
+
+    private
+
+    def required(agent)
+      meta = agent.frontmatter
+      %w[name description model].each do |key|
+        flag(RULE, agent.path, 1, "missing `#{key}`") if meta[key].to_s.empty?
+      end
+      expected = File.basename(agent.path, ".md").tr("-", "_")
+      return if meta["name"].to_s.empty? || meta["name"] == expected
+
+      flag(RULE, agent.path, agent.line_of(/^name:/), "name is '#{meta['name']}', expected '#{expected}' from the filename")
+    end
+
+    def tools(agent)
+      meta = agent.frontmatter
+      if meta.key?("allowed-tools")
+        flag(RULE, agent.path, agent.line_of(/^allowed-tools:/),
+             "`allowed-tools` is a skill field and subagents ignore it, use `tools`")
+      elsif meta["tools"].to_s.empty?
+        flag(RULE, agent.path, 1, "missing `tools`: the agent would inherit every tool")
+      end
+    end
+
+    def model(agent)
+      value = agent.frontmatter["model"].to_s
+      return if value.empty? || MODELS.include?(value)
+
+      flag(RULE, agent.path, agent.line_of(/^model:/),
+           "model '#{value}' is pinned, use an alias (#{MODELS.join(', ')})")
+    end
+
+    def skills(agent)
+      line = agent.line_of(/^skills:/)
+      agent.list("skills").each do |name|
+        if !repo.skill_names.include?(name)
+          flag("agent-skills", agent.path, line, "declares skill '#{name}', which does not exist")
+        elsif !agent.body.include?(name)
+          flag("agent-skills", agent.path, line, "preloads '#{name}' but never mentions it in Workflow or Related Skills")
+        end
+      end
+    end
+  end
+
+  class ReferenceChecks < Check
+    AGENT = /@([a-z][a-z0-9_]*_(?:agent|vep))\b/
+    SKILL = %r{`([a-z0-9]+(?:-[a-z0-9]+)*)` skill\b|\bskills/([a-z0-9]+(?:-[a-z0-9]+)*)/}
+    LINK = /\]\(([^)\s#]+)(?:#[^)]*)?\)/
+    EXTERNAL = /\A[a-z][a-z0-9+.-]*:/i
+
+    def run
+      repo.markdown.each do |doc|
+        doc.each_line do |line, number, in_code|
+          agents(doc, line, number)
+          skills(doc, line, number)
+          links(doc, line, number) unless in_code
+        end
+      end
+    end
+
+    private
+
+    def agents(doc, line, number)
+      line.scan(AGENT).flatten.each do |name|
+        next if repo.agent_names.include?(name)
+
+        flag("unknown-agent", doc.path, number, "@#{name} is not defined in agents/")
+      end
+    end
+
+    def skills(doc, line, number)
+      return if line.include?(IGNORE)
+
+      line.scan(SKILL).flatten.compact.each do |name|
+        next if repo.skill_names.include?(name)
+
+        flag("unknown-skill", doc.path, number, "skill '#{name}' does not exist in skills/")
+      end
+    end
+
+    def links(doc, line, number)
+      line.scan(LINK).flatten.each do |target|
+        next if target.match?(EXTERNAL)
+        next if repo.exist?(File.join(File.dirname(doc.path), target))
+
+        flag("broken-link", doc.path, number, "link target '#{target}' does not exist")
+      end
+    end
+  end
+
+  # Totals quoted in docs must match the files on disk. Small numbers are
+  # section subtotals ("Frontend (3 agents)") and are not checked.
+  class CountChecks < Check
+    FILES = %w[README.md CLAUDE.md CURSOR_SETUP.md INSTALLATION_GUIDE.md
+               CLAUDE_CODE_PROJECT_GUIDE.md features/README.md assets/banner.svg].freeze
+    QUOTED = /\b(\d+)\s+(?:[A-Za-z-]+\s+){0,2}?(agents|skills|knowledge modules)\b/i
+    TOTAL = /\b(agents|skills)\s*\((\d+)\s+total\)/i
+    MIN_TOTAL = 20
+
+    def run
+      FILES.select { |path| repo.exist?(path) }.each do |path|
+        repo.doc(path).each_line { |line, number, _| check(path, line, number) }
+      end
+    end
+
+    private
+
+    def check(path, line, number)
+      claims = line.scan(QUOTED).select { |count, _| count.to_i >= MIN_TOTAL }
+      claims += line.scan(TOTAL).map(&:reverse)
+      claims.each do |count, kind|
+        expected = allowed(kind)
+        next if expected.include?(count.to_i)
+
+        flag("count", path, number, "says #{count} #{kind.downcase}, repo has #{expected.join(' or ')}")
+      end
+    end
+
+    # Docs quote either every agent or only the specialists, which excludes
+    # the feature-spec and senior agents.
+    def allowed(kind)
+      return [repo.skill_names.size] unless kind.match?(/agents/i)
+
+      specialists = repo.agent_names.reject { |name| name.start_with?("feature_", "senior_") }
+      [repo.agents.size, specialists.size].uniq
+    end
+  end
+
+  # Stale APIs and forbidden practices in example code. A match is accepted when
+  # the example is shown as the wrong way: after a ❌/WRONG/NEVER marker (until
+  # a ✅/CORRECT marker), under an anti-pattern heading, or on an ignored line.
+  # Prose that contrasts both forms on one line ("requests, not controllers")
+  # is accepted too, but those soft words never switch a whole code block.
+  class PatternChecks < Check
+    BANNED = {
+      /\bresult\.(?:data|error)\b/ => "dry-monads API is result.value! / result.failure",
+      /\bresult\.value\b(?!!)/ => "use result.value!",
+      /errors\.merge!/ => "use errors.add(:base, result.failure)",
+      %r{spec/controllers/} => "controller behavior is tested in spec/requests/",
+      /\bpagy\b/i => "the project standard is will_paginate",
+      /data:\s*\{\s*confirm:/ => "use data: { turbo_confirm: } (Turbo)",
+      /JSON\.parse\([^)]*\.render\(/ => "use render_as_hash",
+      /^\s*after_(?:create|update|save|destroy|commit)(?:_commit)?\s+(?::|->|\{|do\b)/ =>
+        "no model callbacks for side effects, call them from the controller"
+    }.freeze
+    NEGATIVE = /❌|🚫|\b(?:WRONG|BAD|NEVER|AVOID|NOT|NO|DON'T|Wrong|Bad|Never|Avoid|Anti-[Pp]atterns?|ANTI-PATTERN)\b/
+    CONTRAST = /\b(?:never|not|instead of|over|vs)\b/
+    POSITIVE = /✅|\b(?:CORRECT|GOOD|ALWAYS)\b/
+    EXEMPT = ["skills/skill-auditor/"].freeze # a catalog of the patterns above
+
+    def run
+      paths = repo.glob("agents/*.md") + repo.glob("skills/**/*.md")
+      paths.reject { |path| path.start_with?(*EXEMPT) }.each { |path| scan(repo.doc(path)) }
+    end
+
+    private
+
+    def scan(doc)
+      section = block = false
+      doc.each_line do |line, number, in_code|
+        section = line.match?(NEGATIVE) if !in_code && line.start_with?("#")
+        block = in_code ? switch(line, block) : section
+        next if block || accepted?(line)
+
+        BANNED.each { |pattern, advice| flag("banned-pattern", doc.path, number, advice) if line.match?(pattern) }
+      end
+    end
+
+    def accepted?(line) = line.match?(NEGATIVE) || line.match?(CONTRAST) || line.include?(IGNORE)
+
+    def switch(line, negative)
+      return false if line.match?(POSITIVE)
+
+      negative || line.match?(NEGATIVE)
+    end
+  end
+
+  class Runner
+    CHECKS = [SkillChecks, AgentChecks, ReferenceChecks, CountChecks, PatternChecks].freeze
+
+    def initialize(root)
+      @repo = Repo.new(root)
+    end
+
+    def offenses
+      CHECKS.flat_map { |check| check.call(@repo) }.sort_by { |offense| [offense.path, offense.line] }
+    end
+
+    def summary = "#{@repo.agents.size} agents, #{@repo.skill_names.size} skills"
+  end
+
+  module CLI
+    USAGE = "Usage: bin/vep-lint [repo_root]"
+
+    def self.run(argv)
+      return puts(USAGE).to_i if argv.include?("--help")
+
+      runner = Runner.new(argv.first || File.expand_path("..", __dir__))
+      offenses = runner.offenses
+      offenses.each { |offense| puts offense }
+      puts offenses.empty? ? "vep-lint: OK (#{runner.summary})" : "vep-lint: #{offenses.size} offense(s)"
+      offenses.empty? ? 0 : 1
+    end
+  end
+end
+
+exit VepLint::CLI.run(ARGV) if $PROGRAM_NAME == __FILE__

@@ -224,7 +224,7 @@ Repeat until:
 
 ## Step 7: Register the Skill
 
-After the skill is complete, register it in three places:
+After the skill is complete, register it in these places:
 
 ### 1. Update README.md
 Add to the correct category under `## Skills Library`:
@@ -233,17 +233,23 @@ Add to the correct category under `## Skills Library`:
 - **`skill-name`** - One-line description of what it does
 ```
 
-### 2. Update CLAUDE.md
-Increment the skills count:
-```markdown
-- `skills/` - 32 reusable knowledge modules   # was 31
-```
+### 2. Reference it from at least one agent
+Add a row to the `## Related Skills` table of every agent that should use it. A skill that no agent references is reported as an orphan.
 
-### 3. Update vep-feature.md and vep-wave.md (if the skill maps to an agent)
+### 3. Update the skill totals
+The total is quoted in `CLAUDE.md`, `README.md`, `CURSOR_SETUP.md`, `INSTALLATION_GUIDE.md`, `CLAUDE_CODE_PROJECT_GUIDE.md` and `assets/banner.svg`. Do not hunt for them by hand: the next step lists each line.
+
+### 4. Update vep-feature.md and vep-wave.md (if the skill maps to an agent)
 Add a row to the Agent-to-Skill Reference Table if the skill pairs with an existing agent:
 ```markdown
 | `agent_name` | `skill-name` | Wave N |
 ```
+
+### 5. Run the lint
+```bash
+bin/vep-lint
+```
+It prints `path:line: [rule] message` for every stale total, missing reference or frontmatter problem. Fix each line and run it again until it reports `OK`.
 
 ---
 
@@ -284,5 +290,5 @@ Test by asking: "If you saw this message with access to skill X, would you load 
 3. Write test cases (Step 4)
 4. Run tests + skill-auditor audit (Step 5)
 5. Iterate until score ≥ 8/10 (Step 6)
-6. Register in project docs (Step 7)
+6. Register in project docs and run `bin/vep-lint` until it passes (Step 7)
 7. Optionally optimize description (Step 8)
