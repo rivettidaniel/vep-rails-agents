@@ -43,7 +43,7 @@
 
 ## Context for Next Session
 
-> Copy this into the next Claude session to restore context quickly.
+> Run `/vep-resume` at the start of the next session to load this block, or paste it by hand.
 
 ```
 Project: [Name]

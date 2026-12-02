@@ -50,6 +50,7 @@ To start development:
    - Update phase Status in ROADMAP.md
    - Update STATE.md with session log
 4. Use /vep-state at end of session to record decisions and generate next session context
+5. Start the next session with /vep-resume to restore that context
 
 Next: Run /vep-wave 1 to start execution
 ```

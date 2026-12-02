@@ -277,6 +277,7 @@ next_steps() {
   echo -e "  ${GREEN}/vep-feature${RESET}   spec + review + generate PHASE_PLAN"
   echo -e "  ${GREEN}/vep-wave 1${RESET}    run RED phase (failing tests)"
   echo -e "  ${GREEN}/vep-state${RESET}     save session state"
+  echo -e "  ${GREEN}/vep-resume${RESET}    restore context next session"
   echo ""
   echo -e "  ${DIM}Full docs: https://github.com/rivettidaniel/vep-rails-agents${RESET}"
   if [ "$TARGET_DIR" = ".cursor" ]; then
