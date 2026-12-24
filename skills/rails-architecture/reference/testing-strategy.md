@@ -420,7 +420,7 @@ end
 | Services | 95% |
 | Queries | 90% |
 | Controllers | 80% |
-| Overall | 85% |
+| Overall | > 90% |
 
 ## Checklist
 

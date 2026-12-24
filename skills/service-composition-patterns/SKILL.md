@@ -105,14 +105,16 @@ module Payments
 
     attr_reader :user, :cart, :payment_token
 
-    def initialize(user:, cart:, payment_token:)
+    # Pass the pending order to retry a payment that failed
+    def initialize(user:, cart:, payment_token:, order: nil)
       @user          = user
       @cart          = cart
       @payment_token = payment_token
+      @order         = order
     end
 
     def call
-      order   = yield Orders::CreateService.call(user:, cart:)
+      order   = @order || yield(Orders::CreateService.call(user:, cart:))
       charge  = yield Payments::ChargeService.call(order:, token: payment_token)
       receipt = yield Receipts::GenerateService.call(order:, charge:)
       Success({ order:, charge:, receipt: })
@@ -121,7 +123,7 @@ module Payments
 end
 ```
 
-If `ChargeService` returns `Failure([:payment, "Card declined"])`, `CheckoutService#call` immediately returns that same `Failure` — `GenerateService` is never called.
+If `ChargeService` returns `Failure([:payment, "Card declined"])`, `CheckoutService#call` immediately returns that same `Failure` — `GenerateService` is never called. The order is already saved and stays pending: retry with `order:`, so a second attempt does not create a second order.
 
 **Typed failures carry context up the chain:**
 ```ruby
@@ -205,7 +207,7 @@ module CalCom
 end
 ```
 
-**Rule:** Never commit the DB first and then call the external API — you cannot roll back a committed write.
+**Rule:** Never commit the DB first and then call the external API — you cannot roll back a committed write. Payments are the exception: save a pending order first and charge it afterwards (Pattern 2), because a charge without an order is worse than an unpaid order.
 
 ## Pattern 5: ErrorsHandler — Mapping Failures to HTTP
 

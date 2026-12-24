@@ -60,7 +60,7 @@ def show                                            # ❌ no authorize
 end
 
 def show                                            # ✅ CORRECT
-  @entity = Entity.find(params[:id])
+  @entity = policy_scope(Entity).find(params[:id])  # 404 for another account's record
   authorize @entity
 end
 

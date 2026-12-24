@@ -493,14 +493,14 @@ user.avatar.byte_size
 ```ruby
 # In controller
 def download
-  @document = Document.find(params[:id])
+  @document = policy_scope(Document).find(params[:id])
   authorize @document, :show?
   redirect_to rails_blob_path(@document.file, disposition: "attachment")
 end
 
 # Or send it through the app (reads the whole file into memory: small files only)
 def download
-  @document = Document.find(params[:id])
+  @document = policy_scope(Document).find(params[:id])
   authorize @document, :show?
   send_data @document.file.download,
             filename: @document.file.filename.to_s,

@@ -216,34 +216,7 @@ end
 
 ### Pattern 2: Soft Delete
 
-```ruby
-# app/models/concerns/soft_deletable.rb
-module SoftDeletable
-  extend ActiveSupport::Concern
-
-  included do
-    scope :active, -> { where(deleted_at: nil) }
-    scope :deleted, -> { where.not(deleted_at: nil) }
-
-    # ⚠️ Avoid default_scope — it applies to ALL queries including joins and
-    # associations, causing hard-to-debug issues. Use .active explicitly instead:
-    #   Event.active.where(...)   ← prefer this
-    # default_scope { active }   ← avoid this
-  end
-
-  def soft_delete
-    update(deleted_at: Time.current)
-  end
-
-  def restore
-    update(deleted_at: nil)
-  end
-
-  def deleted?
-    deleted_at.present?
-  end
-end
-```
+Do not write a concern for this: use the Discard gem (`include Discard::Model`, `discarded_at`, `.kept`). See the `soft-delete-patterns` skill.
 
 ### Pattern 3: Searchable
 
@@ -312,7 +285,7 @@ class EventsController < ApplicationController
   end
 
   def update
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
 
     if @event.update(event_params)
@@ -352,7 +325,7 @@ end
 ```ruby
 class Event < ApplicationRecord
   include HasUuid
-  include SoftDeletable
+  include Discard::Model  # soft delete: Discard gem, not a custom concern
   include Searchable
 end
 ```

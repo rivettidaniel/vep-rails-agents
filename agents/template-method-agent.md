@@ -55,10 +55,8 @@ class BaseImporter
     transform_data   # abstract — subclass implements
     save_data
     log_result
-  rescue StandardError => e
-    handle_error(e)
-    false
   end
+  # No rescue: a failed import must be visible, and a job can retry it
 
   private
 

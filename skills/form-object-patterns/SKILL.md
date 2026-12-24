@@ -501,6 +501,8 @@ end
 # app/controllers/registrations_controller.rb
 class RegistrationsController < ApplicationController
   allow_unauthenticated_access
+  # Public sign-up: there is no user to authorize yet
+  skip_after_action :verify_pundit_authorization, raise: false
 
   def new
     @form = RegistrationForm.new

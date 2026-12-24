@@ -127,64 +127,50 @@ Time: max(A, B, C)
 
 | Task | Description | Requires | Blocks | Independent With | Time |
 |------|-------------|----------|--------|------------------|------|
-| A | Create User migration | None | B | C, D | 30m |
-| B | Create User model | A | E | C, D | 1h |
-| C | Create Product migration | None | D | A, B | 30m |
-| D | Create Product model | C | E | A, B | 1h |
-| E | Create UserService | B, D | None | None | 2h |
+| A | Create User and Product migrations | None | B, C | None | 45m |
+| B | Create User model | A | D | C | 1h |
+| C | Create Product model | A | D | B | 1h |
+| D | Create UserService | B, C | None | None | 2h |
 
 ## Wave Grouping
 
-**Wave 1 (Parallel - 30m):**
-- Task A (User migration) ↘
-- Task C (Product migration) → Execute simultaneously
-Duration: max(30m, 30m) = 30m
+**Wave 1 (One task - 45m):**
+- Task A (all the migrations, one agent)
+Duration: 45m
 
 **Wave 2 (Parallel - 1h):**
 - Task B (User model) ↘
-- Task D (Product model) → Execute simultaneously
+- Task C (Product model) → Execute simultaneously
 Duration: max(1h, 1h) = 1h
 
 **Wave 3 (Sequential - 2h):**
-- Task E (UserService)
+- Task D (UserService)
 Duration: 2h
 
 **Time Comparison:**
-- Sequential: 30m + 1h + 30m + 1h + 2h = 5h
-- Parallel: 30m + 1h + 2h = 3.5h
-- **Savings: 30%**
+- Sequential: 45m + 1h + 1h + 2h = 4h 45m
+- Parallel: 45m + 1h + 2h = 3h 45m
+- **Savings: 21%**
 ```
 
 ---
 
 ## Pattern Library
 
-### Pattern 1: Database Layer Parallelism
+### Pattern 1: Database Layer (One Agent)
 
-**Scenario:** Creating multiple independent tables
+**Scenario:** Creating several tables
 
-```ruby
-# Independent migrations can run in parallel
-Execute in parallel:
+```
+One task, not one per table:
 
-1. @migration_agent - CreateUsers
-   - id, email, password_digest
-   - timestamps
-
-2. @migration_agent - CreateProducts
-   - id, name, price_cents
-   - timestamps
-
-3. @migration_agent - CreateCategories
-   - id, name, slug
-   - timestamps
-
-All tables are independent, execute simultaneously.
+@migration_agent - CreateUsers, CreateCategories, CreateProducts (in this order)
+   - users: email, password_digest, timestamps
+   - categories: name, slug, timestamps
+   - products: name, price_cents, category reference, timestamps
 ```
 
-**When to Use:** Tables with no foreign keys between them
-
-**Time Savings:** 3 tasks × 30m = 1.5h → 30m parallel = **67% faster**
+**Never split migrations between parallel agents**, even for unrelated tables: they share one database and one `db/schema.rb`, so they can generate the same version, hit `ConcurrentMigrationError` or overwrite each other's schema dump.
 
 ---
 
@@ -408,10 +394,9 @@ WAVE 1 - RED (Parallel):
 
 WAVE 2 - Foundation (depends_on sets the order inside the wave):
 1. @gem_agent - Add bcrypt to Gemfile (alone, before the rest)
-2. @migration_agent - AddAuthToUsers (password_digest, etc.)
-3. @migration_agent - CreateSessions
-4. @model_agent - User model (depends_on 1 and 2)
-5. @model_agent - Session model (depends_on 3)
+2. @migration_agent - AddAuthToUsers and CreateSessions (one task for all migrations)
+3. @model_agent - User model (depends_on 1 and 2)
+4. @model_agent - Session model (depends_on 2)
 
 WAVE 3 - Business Logic (Parallel):
 1. @service_agent - Auth::LoginService
@@ -521,17 +506,17 @@ Migration: CreateUsers
 Migration: CreateProducts (has user_id foreign key)
 ```
 
-**Must be sequential** because products table needs users table to exist for foreign key.
+**Must be sequential** because products table needs users table to exist for foreign key. One `@migration_agent` task creates both, in this order.
 
 ### Pattern: Independent Resources (Parallel)
 
 ```
-Migration: CreateUsers  ↘
-Migration: CreateProducts → All parallel
-Migration: CreateCategories ↗
+Service: Users::CreateService      ↘
+Service: Products::CreateService   → All parallel
+Service: Categories::CreateService ↗
 ```
 
-**Can be parallel** because no foreign keys between them.
+**Can be parallel** because none calls another. Migrations are the exception: always one task (Pattern 1).
 
 ### Pattern: Base → Extension (Sequential)
 
@@ -564,7 +549,7 @@ In a VEP plan these strategies only order the implementation (Waves 2-4). Wave 1
 Group tasks by architectural layer:
 
 ```
-WAVE 1: Data Layer (migrations)
+WAVE 1: Data Layer (all migrations, one agent)
 WAVE 2: Model Layer (models, concerns)
 WAVE 3: Logic Layer (services, queries)
 WAVE 4: Presentation Layer (controllers, views)
@@ -602,7 +587,7 @@ WAVE 3: Order Feature (migration → model → controller → view)
 Combine both approaches:
 
 ```
-WAVE 1: All Migrations (parallel within wave)
+WAVE 1: All Migrations (one task, one agent)
 ├─ User migration
 ├─ Product migration
 └─ Order migration
@@ -819,6 +804,7 @@ Verification: [commands]
 - All QA tasks (security, quality, coverage)
 
 ❌ **NO - Sequential:**
+- Migration → Migration (one agent creates them all)
 - Migration → Model (model needs table)
 - Parent Model → Child Model (if child has foreign key to parent)
 - Service A → Service B (if B calls A)
@@ -830,7 +816,6 @@ Verification: [commands]
 
 | Pattern | Tasks | Sequential | Parallel | Savings |
 |---------|-------|-----------|----------|---------|
-| Database Layer | 3 migrations | 1.5h | 30m | 67% |
 | Model Layer | 3 models | 3h | 1h | 67% |
 | Service Layer | 3 services | 6h | 2h | 67% |
 | Controller Layer | 3 controllers | 4.5h | 1.5h | 67% |

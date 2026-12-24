@@ -341,6 +341,8 @@ end
 
 ### Basic Usage
 
+Load records through `policy_scope`: a record of another account is then a 404, which does not reveal that it exists. `authorize` decides what the user may do inside their own account.
+
 ```ruby
 # app/controllers/events_controller.rb
 class EventsController < ApplicationController
@@ -349,7 +351,7 @@ class EventsController < ApplicationController
   end
 
   def show
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
   end
 
@@ -370,12 +372,12 @@ class EventsController < ApplicationController
   end
 
   def edit
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
   end
 
   def update
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
 
     if @event.update(event_params)
@@ -386,7 +388,7 @@ class EventsController < ApplicationController
   end
 
   def destroy
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
     @event.destroy
     redirect_to events_path, notice: t(".success")
@@ -399,7 +401,7 @@ end
 ```ruby
 class EventsController < ApplicationController
   def publish
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event, :publish?
 
     if @event.publish!
@@ -410,7 +412,7 @@ class EventsController < ApplicationController
   end
 
   def duplicate
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event, :duplicate?
 
     @new_event = @event.duplicate
@@ -584,7 +586,7 @@ class EventsController < ApplicationController
   end
 
   def update
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
 
     if @event.update(permitted_attributes(@event))
@@ -649,7 +651,7 @@ RSpec.describe "Events", type: :request do
 
     it "denies access to other's events" do
       get event_path(other_event)
-      expect(response).to redirect_to(root_path)
+      expect(response).to have_http_status(:not_found)
     end
   end
 
@@ -662,7 +664,7 @@ RSpec.describe "Events", type: :request do
 
     it "denies deletion of other's events" do
       delete event_path(other_event)
-      expect(response).to redirect_to(root_path)
+      expect(response).to have_http_status(:not_found)
       expect(Event.exists?(other_event.id)).to be true
     end
   end

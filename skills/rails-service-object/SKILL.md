@@ -62,7 +62,7 @@ Success:
 
 Failure:
 - failure?: true
-- failure: String (error message)
+- failure: String (error message). If the charge fails, `{ message:, order_id: }`: the order stays pending
 
 ### Dependencies
 - inventory_service: Checks product availability
@@ -131,6 +131,18 @@ RSpec.describe Orders::CreateService do
         expect { result }.not_to change(Order, :count)
       end
     end
+
+    context 'when the charge fails' do
+      let(:gateway) { instance_double(PaymentGateway) }
+      let(:dependencies) { { payment_method_id: 1, payment_gateway: gateway } }
+
+      before { allow(gateway).to receive(:charge).and_raise(PaymentError, 'Card declined') }
+
+      it 'keeps the order pending so the payment can be retried' do
+        expect(result.failure).to eq(message: 'Card declined', order_id: Order.last.id)
+        expect(Order.last).to be_pending
+      end
+    end
   end
 end
 ```
@@ -159,12 +171,12 @@ module Orders
       return Failure('Insufficient inventory') unless inventory_available?(items)
 
       order = create_order(user, items)
-      process_payment(order, payment_method_id) if payment_method_id
+      return Success(order) unless payment_method_id
 
-      Success(order)
+      # The order is already saved. If the charge fails it stays pending and PayService can be
+      # called again for it: calling CreateService again would create a second order
+      PayService.call(order: order, payment_method_id: payment_method_id, payment_gateway: payment_gateway)
     rescue ActiveRecord::RecordInvalid => e
-      Failure(e.message)
-    rescue PaymentError => e
       Failure(e.message)
     end
 
@@ -193,14 +205,42 @@ module Orders
         order
       end
     end
+  end
+end
+```
 
-    def process_payment(order, payment_method_id)
+Location: `app/services/orders/pay_service.rb` (first charge and retries)
+
+```ruby
+# frozen_string_literal: true
+
+module Orders
+  class PayService < ApplicationService
+    def initialize(order:, payment_method_id:, payment_gateway: PaymentGateway.new)
+      @order = order
+      @payment_method_id = payment_method_id
+      @payment_gateway = payment_gateway
+    end
+
+    def call
+      return failure('Order is not pending') unless order.pending?
+
       payment_gateway.charge(
         amount: order.total,
-        payment_method_id: payment_method_id
+        payment_method_id: payment_method_id,
+        idempotency_key: "order-#{order.id}-#{payment_method_id}" # two clicks charge once
       )
       order.update!(status: :paid)
+      Success(order)
+    rescue PaymentError => e
+      failure(e.message)
     end
+
+    private
+
+    attr_reader :order, :payment_method_id, :payment_gateway
+
+    def failure(message) = Failure({ message: message, order_id: order.id })
   end
 end
 ```

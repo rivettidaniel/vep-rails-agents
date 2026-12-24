@@ -115,7 +115,7 @@ module Orders
 
     def call
       # ✅ Parse once — reuse for both amount and tax calculation
-      amount = parse_amount(params[:amount], params[:currency] || "USD")
+      amount = parse_amount
       order  = Order.new(user: user, amount: amount, tax: calculate_tax(amount))
 
       if order.save
@@ -131,13 +131,17 @@ module Orders
 
     attr_reader :user, :params
 
-    def parse_amount(raw, currency)
-      case raw
-      when Money    then raw
-      when Integer  then Money.new(raw, currency)                  # Already cents
-      when String   then Money.from_amount(raw.to_d, currency)     # "19.99" → 1999 cents
-      when Float    then Money.from_amount(raw.to_s.to_d, currency) # ✅ to_s first — avoids float imprecision
-      else raise ArgumentError, "Cannot parse amount: #{raw.inspect}"
+    # The key says the unit, never the Ruby type: JSON sends 20 and 20.0 for the same price
+    #   amount:       "19.99", 19.99, 20  → units
+    #   amount_cents: 1999                → cents
+    def parse_amount
+      currency = params[:currency] || "USD"
+      raise ArgumentError, "Send amount or amount_cents, not both" if params[:amount] && params[:amount_cents]
+
+      if params[:amount_cents]
+        Money.new(Integer(params[:amount_cents]), currency)
+      else
+        Money.from_amount(BigDecimal(params[:amount].to_s), currency)  # ✅ to_s first — avoids float imprecision
       end
     end
 
@@ -246,6 +250,16 @@ RSpec.describe Orders::CreateService do
   it "accepts string amount and converts to cents" do
     result = described_class.call(user: create(:user), params: { amount: "19.99", currency: "USD" })
     expect(result).to be_success
+    expect(result.value!.amount_cents).to eq(1999)
+  end
+
+  it "reads a whole number in amount as units, not cents" do
+    result = described_class.call(user: create(:user), params: { amount: 20, currency: "USD" })
+    expect(result.value!.amount_cents).to eq(2000)
+  end
+
+  it "reads amount_cents as cents" do
+    result = described_class.call(user: create(:user), params: { amount_cents: 1999, currency: "USD" })
     expect(result.value!.amount_cents).to eq(1999)
   end
 

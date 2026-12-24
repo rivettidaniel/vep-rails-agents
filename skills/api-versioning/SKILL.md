@@ -64,12 +64,24 @@ app/controllers/
 module Api
   # ActionController::API: no CSRF check, no browser login redirect
   class BaseController < ActionController::API
+    include Pundit::Authorization
+
+    before_action :authenticate_api_user!  # see "API Authentication" below
+    after_action :verify_authorized
+
     # Handle common errors
+    rescue_from Pundit::NotAuthorizedError, with: :forbidden
     rescue_from ActiveRecord::RecordNotFound, with: :not_found
     rescue_from ActiveRecord::RecordInvalid, with: :unprocessable_entity
     rescue_from ActionController::ParameterMissing, with: :bad_request
 
     private
+
+    def pundit_user = current_api_user
+
+    def forbidden
+      render json: { error: "Forbidden" }, status: :forbidden
+    end
 
     def not_found(exception)
       render json: { error: exception.message }, status: :not_found
@@ -109,7 +121,8 @@ module Api
       before_action :set_user, only: [:show, :update, :destroy]
 
       def index
-        @users = User.paginate(page: params[:page], per_page: 25)
+        authorize User
+        @users = policy_scope(User).paginate(page: params[:page], per_page: 25)
         render json: {
           data: UserSerializer.render_as_hash(@users, view: :summary),
           meta: pagination_meta(@users)
@@ -121,6 +134,7 @@ module Api
       end
 
       def create
+        authorize User
         @user = User.create!(user_params)
         render json: { data: UserSerializer.render_as_hash(@user, view: :detail) }, status: :created
       end
@@ -138,7 +152,8 @@ module Api
       private
 
       def set_user
-        @user = User.find(params[:id])
+        @user = policy_scope(User).find(params[:id])  # 404 if this user may not see it
+        authorize @user
       end
 
       def user_params
@@ -154,6 +169,31 @@ module Api
       end
     end
   end
+end
+```
+
+### Policy
+
+```ruby
+# app/policies/user_policy.rb
+class UserPolicy < ApplicationPolicy
+  def index?   = user.present?
+  def show?    = user&.admin? || own_record?
+  def create?  = user&.admin?
+  def update?  = show?
+  def destroy? = user&.admin?
+
+  class Scope < ApplicationPolicy::Scope
+    def resolve
+      return scope.none unless user
+
+      user.admin? ? scope.all : scope.where(id: user.id)
+    end
+  end
+
+  private
+
+  def own_record? = user.present? && record == user
 end
 ```
 
@@ -213,16 +253,27 @@ end
 require 'rails_helper'
 
 RSpec.describe 'Api::V1::Users', type: :request do
-  let(:headers) { { 'Accept' => 'application/json', 'Content-Type' => 'application/json' } }
+  let!(:admin) { create(:user, :admin, api_token: SecureRandom.hex(32)) }
+  let(:api_user) { admin }
+  let(:headers) do
+    { 'Accept' => 'application/json', 'Content-Type' => 'application/json',
+      'Authorization' => "Bearer #{api_user.api_token}" }
+  end
 
   describe 'GET /api/v1/users' do
     let!(:users) { create_list(:user, 3) }
 
-    it 'returns all users' do
+    it 'rejects a request without a token' do
+      get '/api/v1/users'
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+
+    it 'returns all users to an admin' do
       get '/api/v1/users', headers: headers
 
       expect(response).to have_http_status(:ok)
-      expect(json_response['data'].size).to eq(3)
+      expect(json_response['data'].size).to eq(4) # 3 and the admin
     end
 
     it 'returns paginated results' do
@@ -240,6 +291,16 @@ RSpec.describe 'Api::V1::Users', type: :request do
 
       expect(response).to have_http_status(:ok)
       expect(json_response['data']['id']).to eq(user.id)
+    end
+
+    context 'when a regular user asks for someone else' do
+      let(:api_user) { create(:user, api_token: SecureRandom.hex(32)) }
+
+      it 'returns 404' do
+        get "/api/v1/users/#{user.id}", headers: headers
+
+        expect(response).to have_http_status(:not_found)
+      end
     end
 
     context 'when user not found' do
@@ -286,11 +347,9 @@ end
 ### Token-Based Auth
 
 ```ruby
-# app/controllers/api/base_controller.rb
+# app/controllers/api/base_controller.rb — add these private methods to the base controller above
 module Api
   class BaseController < ActionController::API
-    before_action :authenticate_api_user!
-
     private
 
     def authenticate_api_user!
@@ -334,7 +393,7 @@ API Implementation:
 - [ ] Create base controller with error handling
 - [ ] Create version-specific base controller
 - [ ] Create resource controller
-- [ ] Add authentication (if needed)
+- [ ] Add authentication, and `authorize` + `policy_scope` in every action
 - [ ] Write request specs
 - [ ] Document API endpoints
 ```

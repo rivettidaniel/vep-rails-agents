@@ -74,14 +74,15 @@ User.joins(:ledger_events)
 CREATE MATERIALIZED VIEW user_balance_summaries AS
 SELECT
   e.user_id,
-  SUM(CASE WHEN e.kind = 'deposit'    THEN e.amount ELSE 0 END)    AS total_deposits,
-  SUM(CASE WHEN e.kind = 'withdrawal' THEN e.amount ELSE 0 END)    AS total_withdrawals,
-  SUM(CASE WHEN e.kind = 'deposit'    THEN e.amount ELSE -e.amount END) AS balance,
+  -- Money totals count reconciled events only
+  COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'deposit'), 0)    AS total_deposits,
+  COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'withdrawal'), 0) AS total_withdrawals,
+  COALESCE(SUM(CASE WHEN e.kind = 'deposit' THEN e.amount ELSE -e.amount END)
+           FILTER (WHERE e.status = 'reconciled'), 0)                                         AS balance,
   COUNT(*) FILTER (WHERE e.status = 'reconciled')                   AS reconciled_count,
   COUNT(*) FILTER (WHERE e.status = 'unreconciled')                 AS unreconciled_count,
   COUNT(*) FILTER (WHERE e.duplicate = true)                        AS duplicate_count,
-  MAX(e.created_at)                                                 AS last_transaction_at,
-  NOW()                                                             AS refreshed_at
+  MAX(e.created_at)                                                 AS last_transaction_at
 FROM ledger_events e
 WHERE e.status IN ('reconciled', 'unreconciled')
 GROUP BY e.user_id
@@ -100,14 +101,15 @@ class CreateUserBalanceSummaries < ActiveRecord::Migration[8.1]
       CREATE MATERIALIZED VIEW user_balance_summaries AS
       SELECT
         e.user_id,
-        SUM(CASE WHEN e.kind = 'deposit'    THEN e.amount ELSE 0 END)         AS total_deposits,
-        SUM(CASE WHEN e.kind = 'withdrawal' THEN e.amount ELSE 0 END)         AS total_withdrawals,
-        SUM(CASE WHEN e.kind = 'deposit'    THEN e.amount ELSE -e.amount END) AS balance,
+        -- Money totals count reconciled events only
+        COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'deposit'), 0)    AS total_deposits,
+        COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'withdrawal'), 0) AS total_withdrawals,
+        COALESCE(SUM(CASE WHEN e.kind = 'deposit' THEN e.amount ELSE -e.amount END)
+                 FILTER (WHERE e.status = 'reconciled'), 0)                                         AS balance,
         COUNT(*) FILTER (WHERE e.status = 'reconciled')                        AS reconciled_count,
         COUNT(*) FILTER (WHERE e.status = 'unreconciled')                      AS unreconciled_count,
         COUNT(*) FILTER (WHERE e.duplicate = true)                             AS duplicate_count,
-        MAX(e.created_at)                                                      AS last_transaction_at,
-        NOW()                                                                  AS refreshed_at
+        MAX(e.created_at)                                                      AS last_transaction_at
       FROM ledger_events e
       WHERE e.status IN ('reconciled', 'unreconciled')
       GROUP BY e.user_id
@@ -146,8 +148,13 @@ class UserBalanceSummary < ApplicationRecord
     balance.to_d / 100
   end
 
-  def stale?(threshold: 5.minutes)
-    refreshed_at < threshold.ago
+  # Written by the refresh service. Not a column: NOW() in the view changes every row,
+  # so each CONCURRENTLY refresh would rewrite the whole view
+  REFRESHED_AT_KEY = "user_balance_summaries/refreshed_at"
+
+  def self.stale?(threshold: 5.minutes)
+    refreshed_at = Rails.cache.read(REFRESHED_AT_KEY)
+    refreshed_at.nil? || refreshed_at < threshold.ago
   end
 end
 ```
@@ -164,6 +171,7 @@ module ReadModels
       ActiveRecord::Base.connection.execute(
         "REFRESH MATERIALIZED VIEW CONCURRENTLY user_balance_summaries"
       )
+      Rails.cache.write(UserBalanceSummary::REFRESHED_AT_KEY, Time.current)
       Success(:refreshed)
     rescue ActiveRecord::StatementInvalid => e
       Rails.logger.error("Materialized view refresh failed: #{e.message}")
@@ -278,11 +286,12 @@ RSpec.describe UserBalanceSummary do
       refresh!
     end
 
-    it "calculates correct balance from reconciled and unreconciled events" do
+    it "calculates the balance from reconciled events only" do
       summary = UserBalanceSummary.find_by(user_id: user.id)
-      expect(summary.balance).to          eq(7_500)   # 10000 - 3000 + 500
-      expect(summary.total_deposits).to   eq(10_500)  # 10000 + 500
+      expect(summary.balance).to          eq(7_000)   # 10000 - 3000, the unreconciled 500 is not counted
+      expect(summary.total_deposits).to   eq(10_000)
       expect(summary.total_withdrawals).to eq(3_000)
+      expect(summary.unreconciled_count).to eq(1)
     end
 
     it "is read-only" do

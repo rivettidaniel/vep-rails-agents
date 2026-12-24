@@ -18,6 +18,7 @@ State objects must be **PURE** - they handle state transitions and state-specifi
 - ✅ State objects: Transitions, validations, state-specific behavior
 - ❌ State objects: NO mailers, NO broadcasts, NO external API calls
 - ✅ Controllers: Handle side effects AFTER successful state transitions
+- ✅ Services: Charge first, then trigger the transition (`Orders::PayService` below)
 
 For multiple side effects (3+), use **Event Dispatcher pattern** (see `@event_dispatcher_agent`).
 
@@ -172,6 +173,10 @@ module Orders
       false
     end
 
+    def payable?
+      false
+    end
+
     private
 
     def state_name
@@ -206,25 +211,18 @@ module Orders
   end
 
   class SubmittedState < BaseState
+    def payable?
+      true
+    end
+
     def pay
-      process_payment!
       order.transition_to(:paid)
-      # ✅ State is pure - controller handles mailer
+      # ✅ State is pure - Orders::PayService has already charged
     end
 
     def cancel
-      refund_payment if order.payment_started?
       order.transition_to(:cancelled)
-    end
-
-    private
-
-    def process_payment!
-      PaymentProcessor.charge(order)
-    end
-
-    def refund_payment
-      PaymentProcessor.refund(order)
+      # ✅ State is pure - controller enqueues the refund
     end
   end
 
@@ -237,9 +235,8 @@ module Orders
     end
 
     def cancel
-      refund_payment!
       order.transition_to(:cancelled)
-      # ✅ State is pure - controller handles mailer
+      # ✅ State is pure - controller enqueues the refund and the mailer
     end
 
     private
@@ -252,10 +249,6 @@ module Orders
 
     def update_inventory!
       order.items.each { |item| item.product.decrement_inventory! }
-    end
-
-    def refund_payment!
-      PaymentProcessor.refund(order)
     end
   end
 
@@ -286,6 +279,41 @@ module Orders
   end
 end
 
+# Charges, then moves the state. No lock or transaction is open during the API call
+module Orders
+  class PayService < ApplicationService
+    def initialize(order:, payment_method_id:, payment_gateway: PaymentGateway.new)
+      @order = order
+      @payment_method_id = payment_method_id
+      @payment_gateway = payment_gateway
+    end
+
+    def call
+      return failure("Cannot pay from #{order.state}") unless order.current_state.payable?
+
+      payment_gateway.charge(
+        amount: order.total,
+        payment_method_id: payment_method_id,
+        idempotency_key: "order-#{order.id}-#{payment_method_id}" # two requests charge once
+      )
+      order.pay
+      Success(order)
+    rescue PaymentError => e
+      failure(e.message)
+    rescue StateTransitionError => e
+      # Cancelled while charging: undo the charge. If it is paid, another request won and the charge is valid
+      payment_gateway.refund(order: order) if order.reload.cancelled?
+      failure(e.message)
+    end
+
+    private
+
+    attr_reader :order, :payment_method_id, :payment_gateway
+
+    def failure(message) = Failure({ message: message, order_id: order.id })
+  end
+end
+
 # Usage in controller
 class OrdersController < ApplicationController
   def submit
@@ -300,9 +328,23 @@ class OrdersController < ApplicationController
   def pay
     @order = current_user.orders.find(params[:id])
     authorize @order
-    @order.pay
-    redirect_to @order, notice: "Payment processed successfully"
-  rescue StateTransitionError, ValidationError => e
+    result = Orders::PayService.call(order: @order, payment_method_id: params[:payment_method_id])
+
+    if result.success?
+      redirect_to @order, notice: "Payment processed successfully"
+    else
+      redirect_to @order, alert: result.failure[:message]
+    end
+  end
+
+  def cancel
+    @order = current_user.orders.find(params[:id])
+    authorize @order
+    @order.cancel
+    # In a job, so it is retried if the gateway is down
+    RefundOrderJob.perform_later(@order.id) if @order.payment_started?
+    redirect_to @order, notice: "Order cancelled"
+  rescue StateTransitionError => e
     redirect_to @order, alert: e.message
   end
 end
@@ -506,6 +548,8 @@ end
 
 ### 4. Subscription States
 
+As with orders, a service charges first and then calls `activate` or `renew`. The states only validate and transition.
+
 ```ruby
 class Subscription < ApplicationRecord
   # States: trial, active, past_due, cancelled, expired
@@ -561,7 +605,6 @@ module Subscriptions
 
   class TrialState < BaseState
     def activate
-      process_payment!
       subscription.transition_to(:active)
     end
 
@@ -581,10 +624,6 @@ module Subscriptions
 
     def trial_expired?
       subscription.trial_ends_at < Time.current
-    end
-
-    def process_payment!
-      PaymentProcessor.charge(subscription)
     end
   end
 
@@ -607,7 +646,6 @@ module Subscriptions
 
   class PastDueState < BaseState
     def activate
-      retry_payment!
       subscription.transition_to(:active)
     end
 
@@ -621,10 +659,6 @@ module Subscriptions
 
     private
 
-    def retry_payment!
-      PaymentProcessor.charge(subscription)
-    end
-
     def grace_period_active?
       subscription.past_due_at + 7.days > Time.current
     end
@@ -632,35 +666,21 @@ module Subscriptions
 
   class CancelledState < BaseState
     def renew
-      process_payment!
       subscription.transition_to(:active)
     end
 
     def has_access?
       false
-    end
-
-    private
-
-    def process_payment!
-      PaymentProcessor.charge(subscription)
     end
   end
 
   class ExpiredState < BaseState
     def renew
-      process_payment!
       subscription.transition_to(:active)
     end
 
     def has_access?
       false
-    end
-
-    private
-
-    def process_payment!
-      PaymentProcessor.charge(subscription)
     end
   end
 end
@@ -718,24 +738,23 @@ end
 
 ```ruby
 # ✅ Good: Validate before transition
-class SubmittedState < BaseState
-  def pay
-    validate_payment!  # Validate first
-    process_payment!
-    order.transition_to(:paid)
+class PaidState < BaseState
+  def ship
+    validate_address!  # Validate first
+    order.transition_to(:shipped)
   end
 
   private
 
-  def validate_payment!
-    raise ValidationError unless order.payment_method.present?
+  def validate_address!
+    raise ValidationError, "Missing shipping address" unless order.shipping_address
   end
 end
 
 # ❌ Bad: No validation
-class BadSubmittedState < BaseState
-  def pay
-    order.transition_to(:paid)  # No validation!
+class BadPaidState < BaseState
+  def ship
+    order.transition_to(:shipped)  # No validation!
   end
 end
 ```
@@ -869,7 +888,6 @@ RSpec.describe 'Order state machine' do
   before do
     order.items << create(:item)
     order.update!(shipping_address: create(:address))
-    allow(PaymentProcessor).to receive(:charge)
   end
 
   it 'follows happy path' do
