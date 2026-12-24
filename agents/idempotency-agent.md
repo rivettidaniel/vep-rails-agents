@@ -123,7 +123,7 @@ module Idempotent
         )
         result
       end
-    rescue RedisLockError => e
+    rescue RedisLock::LockError
       Failure("Request already in progress — retry after #{lock_ttl} seconds")
     rescue StandardError => e
       Failure(e.message)

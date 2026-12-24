@@ -30,8 +30,8 @@ def create
       format.turbo_stream  # renders create.turbo_stream.erb
       format.html { redirect_to @post }
     else
-      format.turbo_stream { render turbo_stream: turbo_stream.replace("post_form", partial: "form", locals: { post: @post }) }
-      format.html { render :new }
+      format.turbo_stream { render turbo_stream: turbo_stream.replace("post_form", partial: "form", locals: { post: @post }), status: :unprocessable_entity }
+      format.html { render :new, status: :unprocessable_entity }
     end
   end
 end
@@ -73,7 +73,7 @@ end
 <%= turbo_stream.replace dom_id(@post), @post %>
 
 <%# Update inner HTML %>
-<%= turbo_stream.update dom_id(@post), @post %>
+<%= turbo_stream.update dom_id(@post, :comments_count), html: @post.comments.size.to_s %>
 
 <%# Remove element %>
 <%= turbo_stream.remove dom_id(@post) %>
@@ -88,11 +88,11 @@ end
 ### Inline Content
 
 ```erb
-<%# With HTML string %>
-<%= turbo_stream.update "counter", html: "<strong>5</strong> items" %>
+<%# With HTML (a plain string would be escaped) %>
+<%= turbo_stream.update "counter", html: tag.strong(5) + " items" %>
 
-<%# With text %>
-<%= turbo_stream.update "status", text: "Processing complete" %>
+<%# With text: html: escapes it. plain: or a positional string would NOT (XSS with user data) %>
+<%= turbo_stream.update "status", html: "Processing complete" %>
 
 <%# With block %>
 <%= turbo_stream.update "notification" do %>
@@ -151,7 +151,8 @@ end
 ### Subscribe in View
 
 ```erb
-<%# Subscribe to stream %>
+<%# Subscribe to stream. Multi-tenant app: turbo_stream_from current_account, "posts",
+    and broadcast_prepend_to account, "posts" on the other side %>
 <%= turbo_stream_from "posts" %>
 
 <%# Container that receives updates %>
@@ -171,8 +172,8 @@ Turbo::StreamsChannel.broadcast_prepend_to(
   locals: { post: @post }
 )
 
-# Or use helper
-broadcast_prepend_to "posts", target: "posts", partial: "posts/post", locals: { post: @post }
+# Or on the record (partial, target and locals are inferred)
+@post.broadcast_prepend_to "posts"
 ```
 
 ## Multiple Streams Response
@@ -246,6 +247,6 @@ end
 <%# Initial render %>
 <span id="online_count"><%= @online_count %></span>
 
-<%# Broadcast update %>
+<%# Updates only the client that made this request. For everyone: Turbo::StreamsChannel.broadcast_update_to %>
 <%= turbo_stream.update "online_count", html: @new_count.to_s %>
 ```

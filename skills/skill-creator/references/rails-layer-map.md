@@ -11,6 +11,13 @@ Use this to avoid creating skills that duplicate existing coverage.
 | `rails-concern` | Shared model behavior via modules |
 | `rails-query-object` | Complex queries, N+1 prevention, filtering |
 | `active-storage-setup` | File uploads, attachments, variants |
+| `data-migrations` | Backfills separate from schema migrations |
+| `bulk-operations` | insert_all, upsert_all, batches, imports |
+| `database-locking` | Row locks, SKIP LOCKED, advisory locks |
+| `soft-delete-patterns` | Discard gem, kept/discarded scopes |
+| `search-patterns` | pg_search, ransack, searchkick |
+| `multi-tenancy` | account_id scoping, tenant isolation |
+| `read-model-patterns` | Materialized views, replicas, projections |
 
 ## Business Logic Layer
 
@@ -20,6 +27,12 @@ Use this to avoid creating skills that duplicate existing coverage.
 | `form-object-patterns` | Multi-model forms, wizards |
 | `rails-presenter` | View logic separation, decorators |
 | `event-dispatcher-pattern` | 3+ side effects, ApplicationEvent bus |
+| `service-composition-patterns` | Leaf vs orchestrator services, failure propagation |
+| `error-handling-patterns` | Exception hierarchy, rescue_from, Failure to HTTP |
+| `external-api-integration` | API gateways, response normalization, token refresh |
+| `money-currency-patterns` | Integer cents, BigDecimal, formatting |
+| `memoization-patterns` | In-process and request-scoped memoization |
+| `feature-flags` | Flipper flags and rollouts |
 
 ## Authorization & Security
 
@@ -44,6 +57,9 @@ Use this to avoid creating skills that duplicate existing coverage.
 | Skill | What it covers |
 |-------|---------------|
 | `rails-controller` | RESTful controllers, strong params, thin actions |
+| `api-serialization` | Blueprinter JSON output |
+| `pagination-patterns` | will_paginate in HTML and APIs |
+| `webhooks-receiving` | Signature verification, async and idempotent processing |
 
 ## Frontend Layer
 
@@ -61,6 +77,10 @@ Use this to avoid creating skills that duplicate existing coverage.
 | `queue-concurrency-throttling` | Per-queue thread cap for external API rate/burst limits |
 | `action-mailer-patterns` | Transactional emails, previews, testing |
 | `action-cable-patterns` | WebSocket real-time features |
+| `outbox-pattern` | Atomic DB write + event publish, relay job |
+| `idempotency-keys` | Safe retries for payments, webhooks, consumers |
+| `kafka-karafka` | Kafka producers and consumers |
+| `event-sourcing-rails` | RailsEventStore, AggregateRoot |
 
 ## Infrastructure
 
@@ -68,7 +88,7 @@ Use this to avoid creating skills that duplicate existing coverage.
 |-------|---------------|
 | `rails-architecture` | Layered architecture, structural decisions |
 | `performance-optimization` | N+1 prevention, caching, eager loading |
-| `caching-strategies` | Fragment, action, HTTP caching |
+| `caching-strategies` | Fragment, Russian doll, low-level, HTTP caching |
 | `api-versioning` | Versioned REST APIs |
 | `i18n-patterns` | Internationalization, localization |
 | `authentication-flow` | Rails 8 built-in auth |
@@ -79,6 +99,7 @@ Use this to avoid creating skills that duplicate existing coverage.
 | Skill | What it covers |
 |-------|---------------|
 | `tdd-cycle` | Red-Green-Refactor workflow |
+| `playwright-system-testing` | E2E specs with Playwright |
 
 ## Meta / Tooling
 
@@ -86,6 +107,7 @@ Use this to avoid creating skills that duplicate existing coverage.
 |-------|---------------|
 | `skill-auditor` | Auditing and improving existing skill files |
 | `skill-creator` | Creating new skills (this skill) |
+| `parallel-execution-patterns` | Dependency analysis, waves of parallel agents |
 
 ---
 

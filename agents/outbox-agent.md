@@ -129,7 +129,7 @@ module Outbox
     private
 
     def publish(msg)
-      EventBus.publish(msg.event_type, msg.payload)
+      EventBus.publish(msg.event_type, msg.payload.merge("aggregate_id" => msg.aggregate_id))
       msg.update!(status: :published, published_at: Time.current)
     rescue StandardError => e
       msg.increment!(:attempts)

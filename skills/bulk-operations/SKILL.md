@@ -29,7 +29,7 @@ Individual ActiveRecord saves are expensive: each `record.save` triggers validat
 | Operation | SQL | Validations | Callbacks | Use When |
 |-----------|-----|-------------|-----------|----------|
 | `record.save` | INSERT/UPDATE | ✅ | ✅ | Single record, full safety |
-| `insert_all` | INSERT | ❌ | ❌ | Bulk insert, no conflict handling |
+| `insert_all` | INSERT ON CONFLICT DO NOTHING | ❌ | ❌ | Bulk insert, silently skips duplicates (`insert_all!` raises) |
 | `upsert_all` | INSERT ON CONFLICT | ❌ | ❌ | Bulk insert or update by unique key |
 | `update_all` | UPDATE | ❌ | ❌ | Bulk update same value |
 | `find_in_batches` | SELECT in batches | N/A | N/A | Reading large datasets |
@@ -58,7 +58,7 @@ result.rows  # [[1, 42], [2, 43], ...]
 **Skip duplicates silently (INSERT IGNORE behavior):**
 
 ```ruby
-# unique_by tells Rails which unique constraint to check
+# insert_all alone skips a conflict on any unique index. unique_by limits that to this one, others raise
 LedgerAccount.insert_all(records, unique_by: :user_id)
 # → duplicate user_ids are silently skipped, no error
 ```
@@ -71,7 +71,7 @@ LedgerAccount.insert_all(records, unique_by: :user_id)
 LedgerAccount.upsert_all(
   records,
   unique_by: :user_id,
-  update_only: [:balance, :updated_at]  # Only update these columns on conflict
+  update_only: [:balance]  # Only update these columns on conflict (Rails touches updated_at itself)
 )
 
 # Without update_only — updates ALL columns on conflict
@@ -93,13 +93,15 @@ module Products
           name:        p["name"],
           price_cents: (p["price"].to_s.to_d * 100).to_i,  # ✅ to_s first — avoids float imprecision
           active:      p["available"],
-          synced_at:   Time.current,
-          created_at:  Time.current,
-          updated_at:  Time.current
+          synced_at:   Time.current
+          # No created_at/updated_at: Rails sets them, and a created_at here is reset on every sync
         }
       end
 
-      Product.upsert_all(records, unique_by: :external_id)
+      # The same key twice in one statement raises PG::CardinalityViolation
+      records.uniq { |r| r[:external_id] }.each_slice(1_000) do |batch|
+        Product.upsert_all(batch, unique_by: :external_id)
+      end
       Success(records.size)
     rescue StandardError => e
       Failure("Sync failed: #{e.message}")
@@ -183,6 +185,8 @@ end
 
 ```ruby
 # app/services/ledger/import_events_service.rb
+require "csv" # Rails does not load it. On Ruby 3.4+ also add `gem "csv"`
+
 module Ledger
   class ImportEventsService < ApplicationService
     BATCH_SIZE = 500
@@ -228,7 +232,7 @@ module Ledger
         records = batch.map do |row|
           {
             user_id:      user.id,
-            type:         row["type"],
+            kind:         row["type"], # not `type`: Rails reserves that column for STI
             amount_cents: (row["amount"].to_d * 100).to_i,
             reference_id: row["reference_id"],
             status:       "pending",
@@ -319,11 +323,11 @@ end
 ## Anti-Patterns to Avoid
 
 1. **`Model.all.each` without batching** — loads all records into memory; use `find_each`
-2. **`insert_all` without timestamps** — always include `created_at` and `updated_at`; `insert_all` does NOT add them automatically
+2. **`created_at` in `upsert_all` records** — it is overwritten on conflict; since Rails 7.0 `insert_all`/`upsert_all` set timestamps automatically, so leave them out
 3. **`update_all` with string interpolation of user input** — SQL injection risk; use `sanitize_sql` or parameterized values
 4. **Batches that are too large** — `insert_all` with 100,000 records in one call can exhaust memory or hit PostgreSQL limits; use 500-2,000 per batch
 5. **Assuming callbacks run on `insert_all`** — they don't; if you need `after_create` behavior, trigger it manually after insert
-6. **`upsert_all` without `unique_by`** — without a unique constraint to conflict on, behavior is undefined
+6. **`upsert_all` without `unique_by`** — PostgreSQL then only matches on the primary key; a duplicate on any other unique index raises `RecordNotUnique`
 7. **Skipping validation silently** — document clearly when validations are skipped, and add a post-import validation pass if data quality matters
 
 ## Related Skills

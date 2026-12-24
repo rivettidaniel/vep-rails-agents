@@ -59,6 +59,7 @@ Fan-Out Implementation:
 class Partners::SyncSchedulerJob < ApplicationJob
   queue_as :default
 
+  QUERY      = "SELECT external_id FROM reporting.partner_active_users".freeze
   BATCH_SIZE = 1_000
 
   def perform
@@ -84,7 +85,7 @@ class Partners::SyncSchedulerJob < ApplicationJob
       next if jobs.empty?
 
       # D. Single queue write for the entire batch
-      ActiveJob::Base.perform_all_later(*jobs)
+      ActiveJob.perform_all_later(*jobs)
     end
   end
 end
@@ -136,14 +137,14 @@ end
 
 # ✅ CORRECT — one queue write for all N jobs
 jobs = records.map { |r| Partners::SyncUserJob.new(r.external_id, partner_id) }
-ActiveJob::Base.perform_all_later(*jobs)
+ActiveJob.perform_all_later(*jobs)
 ```
 
 **Sidekiq migration reference:**
 
 | Sidekiq | ActiveJob / Solid Queue |
 |---------|------------------------|
-| `Sidekiq::Client.push_bulk("class" => MyWorker, "args" => args_array)` | `ActiveJob::Base.perform_all_later(*jobs)` |
+| `Sidekiq::Client.push_bulk("class" => MyWorker, "args" => args_array)` | `ActiveJob.perform_all_later(*jobs)` |
 | `MyWorker.perform_async(id)` | `MyJob.perform_later(id)` |
 
 ## Set-Based Filtering — O(1) Lookups
@@ -186,7 +187,7 @@ BATCH_SIZE = 1_000  # sweet spot for most cases
 
 ## Full Example — Recurring Sync
 
-```ruby
+```yaml
 # config/recurring.yml
 production:
   partner_daily_sync:
@@ -223,7 +224,7 @@ class Partners::SyncSchedulerJob < ApplicationJob
 
       next if jobs.empty?
 
-      ActiveJob::Base.perform_all_later(*jobs)
+      ActiveJob.perform_all_later(*jobs)
       total_enqueued += jobs.size
     end
 
@@ -300,11 +301,11 @@ RSpec.describe Partners::SyncUserJob, type: :job do
     expect(service).to have_received(:call).with("ext_001", partner_id: 42)
   end
 
-  it "raises RateLimitExceeded on :rate_limit failure" do
+  it "re-enqueues itself on :rate_limit failure" do
     allow(service).to receive(:call).and_return(Dry::Monads::Failure(:rate_limit))
     expect {
-      described_class.perform_now("ext_001", 42)
-    }.to raise_error(Partners::Errors::RateLimitExceeded)
+      described_class.perform_now("ext_001", 42)  # retry_on catches the error
+    }.to have_enqueued_job(described_class).with("ext_001", 42)
   end
 
   it "discards silently on :user_not_found" do

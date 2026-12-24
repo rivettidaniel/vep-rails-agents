@@ -72,12 +72,6 @@ end
 # app/models/session.rb
 class Session < ApplicationRecord
   belongs_to :user
-
-  before_create { self.token = SecureRandom.urlsafe_base64(32) }
-
-  def self.find_by_token(token)
-    find_by(token: token) if token.present?
-  end
 end
 ```
 
@@ -112,7 +106,7 @@ module Authentication
   private
 
   def authenticated?
-    Current.session.present?
+    resume_session
   end
 
   def require_authentication
@@ -120,11 +114,11 @@ module Authentication
   end
 
   def resume_session
-    if session_token = cookies.signed[:session_token]
-      if session = Session.find_by_token(session_token)
-        Current.session = session
-      end
-    end
+    Current.session ||= find_session_by_cookie
+  end
+
+  def find_session_by_cookie
+    Session.find_by(id: cookies.signed[:session_id]) if cookies.signed[:session_id]
   end
 
   def request_authentication
@@ -132,14 +126,14 @@ module Authentication
   end
 
   def start_new_session_for(user)
-    session = user.sessions.create!
-    cookies.signed.permanent[:session_token] = { value: session.token, httponly: true }
+    session = user.sessions.create!(user_agent: request.user_agent, ip_address: request.remote_ip)
+    cookies.signed.permanent[:session_id] = { value: session.id, httponly: true, same_site: :lax }
     Current.session = session
   end
 
   def terminate_session
     Current.session&.destroy
-    cookies.delete(:session_token)
+    cookies.delete(:session_id)
   end
 end
 ```
@@ -153,6 +147,13 @@ class ApplicationController < ActionController::Base
   include Authentication
 
   # All actions require authentication by default
+
+  helper_method :current_user
+
+  private
+
+  # Pundit and the other skills call current_user; the generator only defines Current.user
+  def current_user = resume_session&.user
 end
 
 class PostsController < ApplicationController
@@ -225,7 +226,7 @@ RSpec.describe "Sessions", type: :request do
         }
 
         expect(response).to redirect_to(root_path)
-        expect(cookies[:session_token]).to be_present
+        expect(cookies[:session_id]).to be_present
       end
     end
 
@@ -264,17 +265,31 @@ end
 module AuthenticationHelpers
   def sign_in(user)
     session = user.sessions.create!
-    cookies[:session_token] = session.token
+    # The app reads cookies.signed, so sign the value with a real cookie jar
+    jar = ActionDispatch::TestRequest.create.cookie_jar
+    jar.signed[:session_id] = session.id
+    cookies[:session_id] = jar[:session_id]
   end
 
   def sign_out
-    cookies.delete(:session_token)
+    cookies.delete(:session_id)
+  end
+end
+
+# System specs drive a browser: log in through the form
+module SystemAuthenticationHelpers
+  def sign_in(user, password: "password123") # the password set in the user factory
+    visit new_session_path
+    fill_in "email_address", with: user.email_address
+    fill_in "password", with: password
+    click_button "Sign in"
+    page.assert_no_current_path(new_session_path)
   end
 end
 
 RSpec.configure do |config|
   config.include AuthenticationHelpers, type: :request
-  config.include AuthenticationHelpers, type: :system
+  config.include SystemAuthenticationHelpers, type: :system
 end
 ```
 
@@ -307,6 +322,8 @@ end
 
 ## References
 
+- `reference/sessions.md` - cookie options, session lifecycle, multiple devices, cleanup job
+- `reference/current.md` - `Current` attributes, callbacks, testing
 
 ## Common Customizations
 
@@ -314,10 +331,10 @@ end
 
 ```ruby
 def start_new_session_for(user, remember: false)
-  session = user.sessions.create!
-  cookie_options = { value: session.token, httponly: true }
+  session = user.sessions.create!(user_agent: request.user_agent, ip_address: request.remote_ip)
+  cookie_options = { value: session.id, httponly: true, same_site: :lax }
   cookie_options[:expires] = 2.weeks.from_now if remember
-  cookies.signed.permanent[:session_token] = cookie_options
+  cookies.signed[:session_id] = cookie_options # not .permanent: it forces expires to 20 years
   Current.session = session
 end
 ```

@@ -17,9 +17,7 @@ Action Cable integrates WebSockets with Rails:
 
 **⚠️ IMPORTANT - Broadcasting Philosophy:**
 
-This skill shows the **standard Rails/Action Cable pattern** using `after_create_commit` callbacks for broadcasting.
-
-However, **this project's philosophy** recommends:
+The standard Rails pattern broadcasts from `after_create_commit` callbacks. **This project does not**:
 - ❌ NO callbacks for broadcasting - it's a side effect
 - ✅ Broadcast explicitly from controllers after successful save
 - Helper methods in models, called from controllers
@@ -28,7 +26,7 @@ However, **this project's philosophy** recommends:
 Choose based on complexity:
 - **1-2 side effects**: Call explicitly from controller
 - **3+ side effects**: Use ApplicationEvent.dispatch()
-- General Rails pattern: Can use callbacks (shown in examples below)
+- **Never** from model callbacks (shown below only as an anti-pattern)
 
 ## Quick Start
 
@@ -45,8 +43,8 @@ test:
 production:
   adapter: solid_cable  # Rails 8 default
   # OR
-  adapter: redis
-  url: <%= ENV.fetch("REDIS_URL") %>
+  # adapter: redis
+  # url: <%= ENV.fetch("REDIS_URL") %>
 ```
 
 ## Project Structure
@@ -86,15 +84,8 @@ module ApplicationCable
 
     def find_verified_user
       # Using Rails 8 authentication
-      if session_token = cookies.signed[:session_token]
-        if session = Session.find_by(token: session_token)
-          session.user
-        else
-          reject_unauthorized_connection
-        end
-      else
-        reject_unauthorized_connection
-      end
+      session = Session.find_by(id: cookies.signed[:session_id])
+      session&.user || reject_unauthorized_connection
     end
   end
 end
@@ -130,7 +121,7 @@ end
 
 ```javascript
 // app/javascript/channels/notifications_channel.js
-import consumer from "./consumer"
+import consumer from "channels/consumer"
 
 consumer.subscriptions.create("NotificationsChannel", {
   connected() {
@@ -214,7 +205,7 @@ end
 
 ```javascript
 // app/javascript/channels/events_channel.js
-import consumer from "./consumer"
+import consumer from "channels/consumer"
 
 const eventId = document.querySelector("[data-event-id]")?.dataset.eventId
 
@@ -272,7 +263,7 @@ class ChatChannel < ApplicationCable::Channel
   end
 
   def unsubscribed
-    broadcast_presence(:leave) if @room
+    broadcast_presence(:leave) if @room && !subscription_rejected?
   end
 
   def speak(data)
@@ -325,7 +316,7 @@ end
 
 ```javascript
 // app/javascript/channels/chat_channel.js
-import consumer from "./consumer"
+import consumer from "channels/consumer"
 
 export function connectToChat(roomId) {
   return consumer.subscriptions.create(
@@ -375,7 +366,7 @@ export function connectToChat(roomId) {
 
       handlePresence(data) {
         const status = document.getElementById("presence-status")
-        status.textContent = `${data.user} ${data.action}ed`
+        status.textContent = `${data.user} ${data.action === "join" ? "joined" : "left"}`
       }
     }
   )
@@ -392,7 +383,7 @@ class DashboardChannel < ApplicationCable::Channel
   end
 
   def self.broadcast_stats(account)
-    stats = DashboardStatsQuery.new(account: account).call
+    stats = AccountDashboardQuery.new(account: account).call
     broadcast_to(account, {
       type: "stats_update",
       stats: stats
@@ -417,23 +408,36 @@ class DashboardChannel < ApplicationCable::Channel
 end
 ```
 
-## Broadcasting from Services
+## Broadcasting After a Service
 
 ```ruby
 # app/services/events/update_service.rb
 module Events
-  class UpdateService
-    def call(event, params)
-      event.update!(params)
-
-      # Broadcast to all viewers
-      EventsChannel.broadcast_update(event)
-
-      # Update dashboard stats
-      DashboardChannel.broadcast_stats(event.account)
-
-      success(event)
+  class UpdateService < ApplicationService
+    def initialize(event:, params:)
+      @event = event
+      @params = params
     end
+
+    def call
+      return Failure(@event.errors.full_messages.to_sentence) unless @event.update(@params)
+
+      Success(@event)
+    end
+  end
+end
+
+# app/controllers/events_controller.rb
+def update
+  authorize @event
+  result = Events::UpdateService.call(event: @event, params: event_params)
+
+  if result.success?
+    EventsChannel.broadcast_update(@event)              # all viewers
+    DashboardChannel.broadcast_stats(@event.account)    # dashboard stats
+    redirect_to @event
+  else
+    render :edit, status: :unprocessable_entity
   end
 end
 ```
@@ -484,7 +488,8 @@ end
 # app/controllers/comments_controller.rb
 class CommentsController < ApplicationController
   def create
-    @comment = @event.comments.build(comment_params)
+    @comment = @event.comments.build(comment_params.merge(user: current_user))
+    authorize @comment
 
     if @comment.save
       @comment.broadcast_creation  # ✅ Explicit side effect
@@ -502,7 +507,8 @@ end
 # When you have 3+ side effects (broadcast + email + notification + etc.)
 class CommentsController < ApplicationController
   def create
-    @comment = @event.comments.build(comment_params)
+    @comment = @event.comments.build(comment_params.merge(user: current_user))
+    authorize @comment
 
     if @comment.save
       # ✅ One line handles all side effects
@@ -565,7 +571,8 @@ end
 # app/controllers/comments_controller.rb
 class CommentsController < ApplicationController
   def create
-    @comment = @event.comments.build(comment_params)
+    @comment = @event.comments.build(comment_params.merge(user: current_user))
+    authorize @comment
 
     if @comment.save
       @comment.broadcast_creation  # ✅ Explicit
@@ -577,9 +584,10 @@ class CommentsController < ApplicationController
 
   def destroy
     @comment = Comment.find(params[:id])
-    @comment.broadcast_removal  # ✅ Explicit (before destroy for data access)
-    @comment.destroy
-    redirect_to @comment.event
+    authorize @comment
+    @comment.destroy!
+    @comment.broadcast_removal  # ✅ Explicit, after success (the id is still available)
+    redirect_to @comment.event, status: :see_other
   end
 end
 ```
@@ -694,7 +702,7 @@ end
 ```javascript
 // app/javascript/controllers/chat_controller.js
 import { Controller } from "@hotwired/stimulus"
-import consumer from "../channels/consumer"
+import consumer from "channels/consumer"
 
 export default class extends Controller {
   static targets = ["messages", "input", "typingIndicator"]
@@ -752,33 +760,31 @@ export default class extends Controller {
 
 ## Performance Considerations
 
-### Connection Limits
+### Worker Pool
 
 ```ruby
-# config/initializers/action_cable.rb
-Rails.application.config.action_cable.max_connections_per_server = 1000
+# config/environments/production.rb (default 4; keep the database pool at least this large)
+config.action_cable.worker_pool_size = 4
 ```
 
 ### Selective Broadcasting
 
 ```ruby
-# Only broadcast to connected users
-def self.broadcast_if_subscribed(user, data)
-  return unless ActionCable.server.connections.any? { |c| c.current_user == user }
-  broadcast_to(user, data)
-end
+# Do not check ActionCable.server.connections first: it only lists this process,
+# so jobs and other Puma workers would skip connected users. Narrow the stream instead.
+NotificationsChannel.broadcast_to(user, data)   # one user, not the whole account
 ```
 
-### Debouncing Broadcasts
+### Throttling Broadcasts
+
+Calls inside the window are dropped, including the last one: use it for typing or presence signals, not for state that must end up correct.
 
 ```ruby
 # app/services/broadcast_service.rb
 class BroadcastService
-  def self.debounced_broadcast(key, data, wait: 1.second)
-    Rails.cache.fetch("broadcast:#{key}", expires_in: wait) do
-      yield
-      true
-    end
+  def self.throttled_broadcast(key, wait: 1.second)
+    # unless_exist makes the check and the write one atomic step
+    yield if Rails.cache.write("broadcast:#{key}", true, unless_exist: true, expires_in: wait)
   end
 end
 ```
@@ -788,7 +794,7 @@ end
 - [ ] Connection authentication configured
 - [ ] Channel authorization implemented
 - [ ] Client-side subscription set up
-- [ ] Broadcasting from services/models
+- [ ] Broadcasting from controllers (3+ side effects: ApplicationEvent)
 - [ ] Channel specs written
 - [ ] Error handling in place
 - [ ] Reconnection logic on client

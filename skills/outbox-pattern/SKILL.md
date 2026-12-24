@@ -34,7 +34,7 @@ Controller/Service
 | Calling a webhook after order creation | Yes — webhook may fail |
 | Sending to external notification service | Yes |
 | In-process side effects (email, job) | No — use Event Dispatcher or direct call |
-| Sidekiq/Solid Queue job enqueue | No — `perform_later` is already atomic with DB in Rails 7.1+ |
+| Enqueueing a job after a DB write | No — enqueue after the commit, or set `self.enqueue_after_transaction_commit = true` in `ApplicationJob` (Rails 8) |
 
 ## Workflow Checklist
 
@@ -182,7 +182,7 @@ module Outbox
     private
 
     def publish(msg)
-      EventBus.publish(msg.event_type, msg.payload)
+      EventBus.publish(msg.event_type, msg.payload.merge("aggregate_id" => msg.aggregate_id))
       msg.update!(status: :published, published_at: Time.current)
     rescue StandardError => e
       msg.increment!(:attempts)
@@ -213,10 +213,11 @@ end
 
 ```yaml
 # config/recurring.yml
-outbox_publisher:
-  class: OutboxPublisherJob
-  schedule: every 5 seconds
-  queue: outbox
+production:
+  outbox_publisher:
+    class: OutboxPublisherJob
+    schedule: every 5 seconds
+    queue: outbox
 ```
 
 ## Step 7: EventBus Adapter
@@ -233,9 +234,12 @@ class EventBus
   end
 
   class KafkaAdapter
+    TOPICS = { "order_created" => "orders-created" }.freeze  # must match the topics in karafka.rb
+
+    # Sync on purpose: the relay marks the message as published when this returns
     def publish(event_type, payload)
-      Karafka.producer.produce_async(
-        topic: event_type.tr("_", "-"),
+      Karafka.producer.produce_sync(
+        topic: TOPICS.fetch(event_type),
         payload: payload.to_json,
         partition_key: payload["aggregate_id"].to_s
       )
@@ -259,6 +263,10 @@ end
 ### Atomicity
 
 ```ruby
+# spec/support/matchers.rb
+RSpec::Matchers.define_negated_matcher :not_change, :change
+
+# spec/services/orders/create_service_spec.rb
 RSpec.describe Orders::CreateService do
   let(:user) { create(:user) }
 

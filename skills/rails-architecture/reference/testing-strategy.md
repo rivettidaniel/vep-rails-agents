@@ -90,7 +90,7 @@ RSpec.describe Orders::CreateService do
       end
 
       it "returns error code" do
-        expect(service.call(**params).code).to eq(:empty_cart)
+        expect(service.call(**params).failure[:code]).to eq(:empty_cart)
       end
 
       it "does not create order" do
@@ -104,7 +104,7 @@ RSpec.describe Orders::CreateService do
       it "returns failure with code" do
         result = service.call(**params)
         expect(result).to be_failure
-        expect(result.code).to eq(:out_of_stock)
+        expect(result.failure[:code]).to eq(:out_of_stock)
       end
     end
   end
@@ -124,9 +124,9 @@ RSpec.describe ActiveEventsQuery do
   let(:other_account) { create(:account) }
 
   describe "#call" do
-    let!(:active_event) { create(:event, account: account, status: :active) }
+    let!(:active_event) { create(:event, account: account, status: :confirmed) }
     let!(:inactive_event) { create(:event, account: account, status: :cancelled) }
-    let!(:other_event) { create(:event, account: other_account, status: :active) }
+    let!(:other_event) { create(:event, account: other_account, status: :confirmed) }
 
     it "returns active events for account" do
       expect(query.call).to include(active_event)
@@ -208,8 +208,8 @@ RSpec.describe "Events", type: :request do
   before { sign_in user }
 
   describe "GET /events" do
-    let!(:event) { create(:event, account: account) }
-    let!(:other_event) { create(:event) } # Different account
+    let!(:event) { create(:event, account: account, name: "Our Event") }
+    let!(:other_event) { create(:event, name: "Their Event") } # Different account
 
     it "returns success" do
       get events_path
@@ -362,10 +362,13 @@ end
 ```ruby
 # spec/support/shared_examples/tenant_isolation.rb
 RSpec.shared_examples "tenant isolated" do
-  it "excludes other tenant data" do
-    other_account = create(:account)
-    other_record = create(factory, account: other_account)
+  # record_attributes must match the query's own filters; otherwise the other
+  # tenant's record is excluded for the wrong reason and a leak goes unnoticed
+  it "returns own records and excludes other tenant data" do
+    own_record = create(factory, **record_attributes, account: account)
+    other_record = create(factory, **record_attributes, account: create(:account))
 
+    expect(subject).to include(own_record)
     expect(subject).not_to include(other_record)
   end
 end
@@ -375,6 +378,7 @@ RSpec.describe ActiveEventsQuery do
   subject { described_class.new(account: account).call }
   let(:account) { create(:account) }
   let(:factory) { :event }
+  let(:record_attributes) { { status: :confirmed } }
 
   it_behaves_like "tenant isolated"
 end

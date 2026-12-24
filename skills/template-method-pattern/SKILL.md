@@ -61,6 +61,10 @@ Fixed import flow with format-specific parsing:
 ```ruby
 # Base class with template method
 class BaseImporter
+  def initialize(file:)
+    @file = file
+  end
+
   def import
     validate_file!
     open_file
@@ -82,18 +86,28 @@ class BaseImporter
   end
 
   def validate_file!
+    raise ArgumentError, "File not found" unless File.exist?(@file)
+  end
+
+  def open_file
+    @content = File.read(@file)
+  end
+
+  def validate_data
     # Shared implementation
   end
 
   def save_data
     # Shared implementation
   end
+
+  def cleanup; end
 end
 
 # Concrete implementations
 class CsvImporter < BaseImporter
   def parse_data
-    @data = CSV.parse(@content, headers: true)
+    @data = CSV.parse(@content, headers: true).map(&:to_h)
   end
 
   def transform_data
@@ -118,6 +132,10 @@ Fixed export flow with format-specific generation:
 
 ```ruby
 class BaseExporter
+  def initialize(data:)
+    @data = data
+  end
+
   def export
     validate_data!
     prepare_data
@@ -137,8 +155,16 @@ class BaseExporter
     raise NotImplementedError
   end
 
+  def validate_data!; end # Shared implementation
+
   def prepare_data
     # Shared implementation
+  end
+
+  def add_metadata; end # Shared implementation
+
+  def finalize_output
+    @output
   end
 end
 
@@ -148,7 +174,7 @@ class PdfExporter < BaseExporter
   end
 
   def generate_output
-    Prawn::Document.new { |pdf| render_pdf(pdf) }.render
+    @output = Prawn::Document.new { |pdf| render_pdf(pdf) }.render
   end
 end
 
@@ -158,7 +184,7 @@ class CsvExporter < BaseExporter
   end
 
   def generate_output
-    CSV.generate { |csv| @formatted.each { |row| csv << row } }
+    @output = CSV.generate { |csv| @formatted.each { |row| csv << row } }
   end
 end
 ```
@@ -169,6 +195,10 @@ Fixed processing flow with customer-type variations:
 
 ```ruby
 class BaseOrderProcessor
+  def initialize(order)
+    @order = order
+  end
+
   def process
     validate_order!
     calculate_totals
@@ -176,8 +206,7 @@ class BaseOrderProcessor
     calculate_tax      # Abstract: varies by customer type
     process_payment
     update_inventory
-    send_notifications
-  end
+  end # Controller sends notifications after success
 
   private
 
@@ -193,7 +222,15 @@ class BaseOrderProcessor
     # Shared
   end
 
+  def calculate_totals
+    # Shared
+  end
+
   def process_payment
+    # Shared
+  end
+
+  def update_inventory
     # Shared
   end
 end
@@ -231,6 +268,13 @@ class BaseReportGenerator
     format_output     # Abstract: presentation format
     apply_styling
   end
+
+  private
+
+  # Shared steps
+  def validate_params!; end
+  def fetch_data; end # Sets @data
+  def apply_styling; end
 end
 
 class SalesReportGenerator < BaseReportGenerator
@@ -239,7 +283,7 @@ class SalesReportGenerator < BaseReportGenerator
   end
 
   def aggregate_data
-    @aggregated = @data.group_by(&:category).transform_values(&:sum)
+    @aggregated = @data.group(:category).sum(:amount)
   end
 
   def format_output
@@ -310,10 +354,12 @@ end
 class BaseImporter
   def import
     validate_file!
+    open_file
     before_parse    # Hook
     parse_data
     after_parse     # Hook
     validate_data
+    transform_data
     before_save     # Hook
     save_data
     after_save      # Hook
@@ -334,7 +380,7 @@ class CsvImporter < BaseImporter
   end
 
   def after_save
-    CacheService.invalidate('users')
+    Rails.logger.info("Saved #{@data.count} records")
   end
 end
 ```
@@ -383,6 +429,7 @@ RSpec.describe BaseImporter do
     end
   end
 
+  let(:file) { Rails.root.join('spec/fixtures/files/users.csv') }
   subject { concrete_importer.new(file: file) }
 
   describe '#import' do
@@ -406,6 +453,8 @@ end
 
 # Test concrete implementation
 RSpec.describe CsvImporter do
+  subject { described_class.new(file: Rails.root.join('spec/fixtures/files/users.csv')) }
+
   describe '#parse_data' do
     it 'parses CSV into array of hashes' do
       subject.send(:open_file)
@@ -502,7 +551,7 @@ class BadImporter < BaseImporter
 end
 
 # ✅ Good: Hook is simple
-class GoodImporter < BaseImporter
+class GoodImporter < CsvImporter
   def before_save
     Rails.logger.info("Saving #{@data.count} records")
   end

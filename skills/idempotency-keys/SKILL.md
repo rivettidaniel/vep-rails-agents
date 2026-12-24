@@ -138,7 +138,7 @@ module Idempotent
           execute_and_cache(record, &block)
         end
       end
-    rescue RedisLockError
+    rescue RedisLock::LockError
       Failure("Request already in progress — retry after #{lock_ttl} seconds")
     rescue StandardError => e
       Rails.logger.error("Idempotent::ExecuteService error [#{key}]: #{e.message}")
@@ -189,13 +189,18 @@ class RedisLock
     redis = Redis.new(url: ENV.fetch("REDIS_URL"))
     lock_key = "lock:#{key}"
 
-    acquired = redis.set(lock_key, "1", nx: true, ex: ttl.to_i)
+    token    = SecureRandom.hex(16)
+    acquired = redis.set(lock_key, token, nx: true, ex: ttl.to_i)
     raise LockError, "Could not acquire lock for #{key}" unless acquired
 
     begin
       block.call
     ensure
-      redis.del(lock_key)
+      # Release only our own lock: it may have expired and belong to another process now
+      redis.eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+        keys: [lock_key], argv: [token]
+      )
     end
   end
 end
@@ -220,7 +225,8 @@ class IdempotencyKeyMiddleware
   end
 end
 
-# config/application.rb
+# config/application.rb — app/ is not autoloadable yet at this point
+require_relative "../app/middleware/idempotency_key_middleware"
 config.middleware.use IdempotencyKeyMiddleware
 ```
 
@@ -238,7 +244,9 @@ end
 ```ruby
 # app/controllers/payments_controller.rb
 def create
-  key = idempotency_key || SecureRandom.uuid
+  authorize Payment
+
+  key = "#{current_user.id}:#{idempotency_key || SecureRandom.uuid}"  # scoped: never serve another user's cached result
 
   result = Idempotent::ExecuteService.call(
     key:            key,
@@ -269,7 +277,7 @@ class PaymentsConsumer < ApplicationConsumer
         requester_type: "KafkaPayment"
       ) { Payments::ProcessService.call(payload: message.payload) }
 
-      Rails.logger.warn("Payment processing failed: #{result.failure}") if result.failure?
+      raise "Payment processing failed: #{result.failure}" if result.failure?  # logging alone would skip the DLQ
     end
   end
 end
@@ -291,10 +299,11 @@ end
 
 ```yaml
 # config/recurring.yml
-idempotency_cleanup:
-  class: IdempotencyRecordsCleanupJob
-  schedule: every day at midnight
-  queue: maintenance
+production:
+  idempotency_cleanup:
+    class: IdempotencyRecordsCleanupJob
+    schedule: every day at midnight
+    queue: maintenance
 ```
 
 ## Testing

@@ -35,7 +35,7 @@ When implementing the State Pattern:
 
 ```bash
 bundle exec rspec spec/states/
-bundle exec rspec spec/states/draft_order_state_spec.rb
+bundle exec rspec spec/states/orders/draft_state_spec.rb
 bundle exec rubocop -a app/states/
 ```
 
@@ -73,16 +73,16 @@ end
 
 ```ruby
 # ✅ Base state raises by default
-class OrderState
+class Orders::BaseState
   def pay
     raise StateTransitionError, "Cannot pay from #{self.class.name}"
   end
 end
 
 # Concrete state overrides only valid transitions
-class SubmittedOrderState < OrderState
+class Orders::SubmittedState < Orders::BaseState
   def pay
-    transition_to(PaidOrderState)
+    order.transition_to(:paid)
   end
 end
 ```

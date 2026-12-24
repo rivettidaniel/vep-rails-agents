@@ -48,7 +48,7 @@ def index
                .paginate(page: params[:page], per_page: 25)
 
   render json: {
-    posts:       PostSerializer.render(@posts),
+    posts:       PostSerializer.render_as_hash(@posts),
     page:        @posts.current_page,
     total_pages: @posts.total_pages,
     total:       @posts.total_entries
@@ -61,23 +61,25 @@ end
 ```ruby
 # spec/requests/posts_spec.rb
 RSpec.describe "Posts", type: :request do
-  let!(:posts) { create_list(:post, 30, :published) }
+  let!(:oldest_post) { create(:post, :published, title: "Oldest post", created_at: 1.year.ago) }
+
+  before { create_list(:post, 29, :published) }
 
   it "renders first page with pagination nav" do
     get posts_path
 
     expect(response).to have_http_status(:ok)
-    # will_paginate renders a <div class="will-paginate"> nav when multiple pages exist
-    expect(response.body).to include("will-paginate")
-    # Only 25 of 30 posts on page 1 — last 5 posts appear only on page 2
-    expect(response.body).not_to include(posts.last.title)
+    # will_paginate renders a <div role="navigation" class="pagination"> when multiple pages exist
+    expect(response.body).to include('class="pagination"')
+    # Newest first: the oldest of the 30 posts appears only on page 2
+    expect(response.body).not_to include(oldest_post.title)
   end
 
   it "renders page 2 with remaining records" do
     get posts_path, params: { page: 2 }
 
     expect(response).to have_http_status(:ok)
-    expect(response.body).to include(posts.last.title)
+    expect(response.body).to include(oldest_post.title)
   end
 end
 

@@ -20,7 +20,7 @@ Packwerk is a gem by Shopify that helps enforce modular boundaries in Rails appl
 
 ```bash
 # Add to Gemfile
-bundle add packwerk
+bundle add packwerk packwerk-extensions   # Packwerk 3 moved the privacy checker to packwerk-extensions
 
 # Initialize Packwerk configuration
 bundle exec packwerk init
@@ -53,10 +53,10 @@ app/packs/
 │   │   │   └── billing_module/
 │   │   │       └── invoice/
 │   │   │           └── invoice_repository.rb
-│   │   ├── workers/
+│   │   ├── jobs/
 │   │   │   └── billing_module/
 │   │   │       └── invoice/
-│   │   │           └── send_invoice_worker.rb
+│   │   │           └── send_invoice_job.rb
 │   │   └── public/
 │   │       └── billing_module/
 │   │           └── invoice/
@@ -96,8 +96,13 @@ app/packs/billing_module/package_todo.yml  # Package-specific backlog
 ```yaml
 # packwerk.yml
 ---
-# List of patterns for folders that contain packages
+# Load the privacy checker (packwerk-extensions gem)
+require:
+  - packwerk/privacy/checker
+
+# List of patterns for folders that contain packages ("." is the root package)
 package_paths:
+  - "."
   - app/packs/*
 
 # List of patterns to exclude from parsing
@@ -105,20 +110,8 @@ exclude:
   - "{bin,node_modules,script,tmp,vendor}/**/*"
   - "**/*.rake"
 
-# Custom inflections for Zeitwerk compatibility
-inflections:
-  acronym:
-    - "API"
-    - "JSON"
-    - "XML"
-    - "HTML"
-
-# Package categories for organization
-package_categories:
-  - domain      # Core domain logic
-  - platform    # Technical infrastructure
-  - utilities   # Shared utilities
-
+# Acronyms: define them in config/initializers/inflections.rb. Packwerk reads the
+# app's ActiveSupport inflections, not this file.
 # Parallel processing for faster checks
 parallel: true
 ```
@@ -131,15 +124,15 @@ parallel: true
 # app/packs/billing_module/package.yml
 ---
 enforce_dependencies: true   # Require explicit declarations
-# enforce_privacy: true      # Uncomment when ready to enforce (start permissive)
+enforce_privacy: true        # Only app/public is visible to other packages
 
 # List of packages this package depends on
 dependencies:
-  - '.'                             # Self (always include)
+  - '.'                             # Root package (ApplicationRecord, ApplicationService), not "self"
   - app/packs/users_module          # Can use UsersModule public API
-  - app/packs/orders_module         # Can use OrdersModule public API
+  # Not orders_module: it already depends on billing_module, and cycles are invalid
 
-# Test paths for packwerk to recognize spec/ as part of this package
+# Free-form data for your own tooling. Packwerk ignores it
 metadata:
   test_paths:
     - spec/
@@ -293,28 +286,31 @@ For multiple side effects (3+), use **Event Dispatcher pattern** in controller (
 
 ```ruby
 # ❌ DON'T: Side effects in package service
-module Billing
-  module Services
-    class InvoiceCreator
+module BillingModule
+  module Invoice
+    class CreatorService < ApplicationService
       def call
-        invoice = Invoice.create!(...)
-        ApplicationEvent.dispatch("billing.invoice_created", invoice: invoice)  # ❌ Side effect!
-        invoice
+        invoice = Invoice.create!(order_id: @order.id)
+        ApplicationEvent.dispatch(:invoice_created, invoice)  # ❌ Side effect!
+        Success(invoice)
       end
     end
   end
 end
 
 # ✅ DO: Pure service, controller handles side effects
-module Billing
-  module Services
-    class InvoiceCreator
+module BillingModule
+  module Invoice
+    class CreatorService < ApplicationService
+      def initialize(order:, user:)
+        @order = order
+        @user = user
+      end
+
       def call
-        Invoice.create!(
-          order_id: @order.id,
-          user_id: @user.id,
-          amount_cents: @order.total_cents
-        )  # ✅ Pure - just creates and returns
+        invoice = Invoice.new(order_id: @order.id, user_id: @user.id, amount_cents: @order.total_cents)
+        # ✅ Pure - just creates and returns
+        invoice.save ? Success(invoice) : Failure(invoice.errors.full_messages.to_sentence)
       end
     end
   end
@@ -323,12 +319,15 @@ end
 # Controller orchestrates side effects
 class InvoicesController < ApplicationController
   def create
-    invoice = Billing.create_invoice(order: @order, user: current_user)
+    authorize @order, :invoice?
+    result = BillingModule::Invoice::Creator.call(order: @order, user: current_user)
 
-    if invoice.persisted?
+    if result.success?
       # ✅ Controller handles side effects explicitly
-      ApplicationEvent.dispatch("billing.invoice_created", invoice: invoice)
-      redirect_to invoice
+      ApplicationEvent.dispatch(:invoice_created, result.value!)
+      redirect_to billing_invoice_path(result.value!)
+    else
+      redirect_to @order, alert: result.failure
     end
   end
 end
@@ -351,7 +350,7 @@ enforce_dependencies: true
 
 # Explicit dependencies
 dependencies:
-  - '.'                              # Self (always include)
+  - '.'                              # Root package (ApplicationRecord, ApplicationService), not "self"
   - app/packs/users_module           # Can use UsersModule public API
   - app/packs/billing_module         # Can use BillingModule public API
   - app/packs/inventory_module       # Can use InventoryModule public API
@@ -365,58 +364,55 @@ metadata:
 
 ```ruby
 # ❌ BAD - Undeclared dependency
-# app/packages/orders/app/models/orders/order.rb
-module Orders
-  class Order < ApplicationRecord
-    # This would cause dependency violation if called
-    # Dependency not declared in package.yml
+# app/packs/orders_module/app/services/orders_module/order/processor_service.rb
+module OrdersModule
+  module Order
+    class ProcessorService < ApplicationService
+      def call
+        # notifications_module is not in orders_module/package.yml
+        NotificationsModule::Email::Sender.call(order: @order)  # ❌ Dependency violation!
+      end
+    end
   end
 end
+```
 
-# Trying to use Notifications package without declaring it
-Notifications.send_email(...)  # ❌ Dependency violation!
+```yaml
+# ✅ GOOD - Option 1: declare the dependency in the package.yml of the calling package
+dependencies:
+  - app/packs/notifications_module
 ```
 
 ```ruby
-# ✅ GOOD - Declare dependency and use public API from controller
-# Option 1: Declare dependency in package.yml
-dependencies:
-  - "app/packages/notifications"
-
-# Then use from controller (NOT callback)
+# Then use the public API from the controller (NOT a callback)
 class OrdersController < ApplicationController
   def create
-    @order = Orders::OrderCreator.call(params)
+    authorize OrdersModule::Order::Order
+    result = OrdersModule::Order::Creator.call(user: current_user, params: order_params)
 
-    if @order.persisted?
-      Notifications::EmailSender.call(order: @order)  # ✅ Explicit in controller
-      redirect_to @order
+    if result.success?
+      NotificationsModule::Email::Sender.call(order: result.value!)  # ✅ Explicit in controller
+      redirect_to orders_path
+    else
+      redirect_to new_order_path, alert: result.failure
     end
   end
 end
 
-# Option 2: Use Event Dispatcher in controller (no dependency needed)
-class OrdersController < ApplicationController
-  def create
-    @order = Orders::OrderCreator.call(params)
+# Option 2: dispatch an event instead of calling the package
+#   ApplicationEvent.dispatch(:order_created, result.value!)
 
-    if @order.persisted?
-      # ✅ Controller dispatches event
-      ApplicationEvent.dispatch("order.created", order: @order)
-      redirect_to @order
+# app/packs/notifications_module/app/public/notifications_module/order_created_handler.rb
+module NotificationsModule
+  class OrderCreatedHandler
+    def call(order)
+      OrderMailer.created(order).deliver_later
     end
   end
 end
 
-# In notifications package - subscribes to event
-# app/packages/notifications/app/subscribers/order_subscriber.rb
-module Notifications
-  class OrderSubscriber
-    def self.on_order_created(order:)
-      send_email(order)
-    end
-  end
-end
+# app/events/order_events.rb (root package) connects both. Event names are Symbols
+ApplicationEvent.on(:order_created) { |order| NotificationsModule::OrderCreatedHandler.new.call(order) }
 ```
 
 ## Circular Dependencies
@@ -424,12 +420,12 @@ end
 ### Detecting Circular Dependencies
 
 ```bash
-# Check for circular dependencies
-bundle exec packwerk check
+# Only `validate` detects cycles; `check` does not
+bundle exec packwerk validate
 
 # Example output:
-# Circular dependency detected:
-#   app/packages/orders → app/packages/billing → app/packages/orders
+# Expected the package dependency graph to be acyclic, but it contains the following circular dependencies:
+#   - app/packs/orders_module → app/packs/billing_module → app/packs/orders_module
 ```
 
 ### Breaking Circular Dependencies
@@ -440,20 +436,24 @@ bundle exec packwerk check
 # billing depends on orders
 # This creates a cycle!
 
-# orders/app/models/orders/order.rb
-module Orders
-  class Order < ApplicationRecord
-    def create_invoice
-      Billing::Invoice.create(order: self)  # orders → billing
+# app/packs/orders_module/app/models/orders_module/order/order.rb
+module OrdersModule
+  module Order
+    class Order < ApplicationRecord
+      def create_invoice
+        BillingModule::Invoice::Creator.call(order: self, user: user)  # orders → billing
+      end
     end
   end
 end
 
-# billing/app/models/billing/invoice.rb
-module Billing
-  class Invoice < ApplicationRecord
-    def recalculate
-      Orders::Order.find(order_id).calculate_total  # billing → orders (cycle!)
+# app/packs/billing_module/app/models/billing_module/invoice/invoice.rb
+module BillingModule
+  module Invoice
+    class Invoice < ApplicationRecord
+      def recalculate
+        OrdersModule::Order::Finder.call(order_id).total_cents  # billing → orders (cycle!)
+      end
     end
   end
 end
@@ -463,59 +463,42 @@ end
 # ✅ GOOD - Break cycle with events dispatched from controller
 # Solution 1: Use Event Dispatcher from controller (preferred)
 
-# orders/app/models/orders/order.rb
-module Orders
-  class Order < ApplicationRecord
-    # No callbacks - keep model pure
-  end
-end
-
-# orders/app/controllers/orders_controller.rb
+# app/controllers/orders_controller.rb (root package)
 class OrdersController < ApplicationController
   def create
-    @order = Orders.create_order(params)
+    authorize OrdersModule::Order::Order
+    result = OrdersModule::Order::Creator.call(user: current_user, params: order_params)
 
-    if @order.persisted?
-      # ✅ Controller dispatches event (no direct dependency on billing)
-      ApplicationEvent.dispatch("order.created", order: @order)
-      redirect_to @order
+    if result.success?
+      # ✅ orders_module does not know that billing_module reacts
+      ApplicationEvent.dispatch(:order_created, result.value!)
+      redirect_to orders_path
+    else
+      redirect_to new_order_path, alert: result.failure
     end
   end
 end
 
-# billing/app/subscribers/order_subscriber.rb
-module Billing
-  class OrderSubscriber
-    def self.on_order_created(order:)
-      Invoice.create!(order_id: order.id, amount: order.total)
+# app/packs/billing_module/app/public/billing_module/order_created_handler.rb
+module BillingModule
+  class OrderCreatedHandler
+    def call(order)
+      Invoice::CreatorService.call(order: order, user: order.user)
     end
   end
 end
+
+# app/events/order_events.rb (root package)
+ApplicationEvent.on(:order_created) { |order| BillingModule::OrderCreatedHandler.new.call(order) }
 
 # Solution 2: Extract shared package
-# Create app/packages/contracts with shared interfaces
-# Both orders and billing depend on contracts (no cycle)
+# Create app/packs/contracts_module with shared interfaces. orders_module and
+# billing_module both list it in their package.yml dependencies (no cycle)
 
-# contracts/app/public/contracts/invoice_data.rb
-module Contracts
-  class InvoiceData
-    attr_reader :order_id, :amount, :items
-
-    def initialize(order_id:, amount:, items:)
-      @order_id = order_id
-      @amount = amount
-      @items = items
-    end
-  end
+# app/packs/contracts_module/app/public/contracts_module/invoice_data.rb
+module ContractsModule
+  InvoiceData = Data.define(:order_id, :amount_cents, :items)
 end
-
-# orders/package.yml
-dependencies:
-  - "app/packages/contracts"
-
-# billing/package.yml
-dependencies:
-  - "app/packages/contracts"
 ```
 
 ## TDD Workflow with Packwerk
@@ -537,49 +520,36 @@ Packwerk Development Cycle:
 ### Understanding Violations
 
 ```yaml
-# app/packages/orders/package_todo.yml
+# app/packs/orders_module/package_todo.yml
 ---
 # This file contains a list of violations that need to be fixed
-# Run `bundle exec packwerk update` to regenerate this file
+# Run `bundle exec packwerk update-todo` to regenerate this file
 
-"app/packages/billing":
-  "::Billing::Invoice":
+app/packs/billing_module:
+  "::BillingModule::Invoice::Invoice":
     violations:
-      - privacy
+    - privacy
     files:
-      - "app/packages/orders/app/services/orders/invoice_creator.rb"
-
-  "::Billing::Payment":
+    - app/packs/orders_module/app/services/orders_module/order/processor_service.rb
+  "::BillingModule::Payment::Processor":
     violations:
-      - dependency
+    - dependency
     files:
-      - "app/packages/orders/app/models/orders/order.rb"
+    - app/packs/orders_module/app/services/orders_module/order/payer_service.rb
 ```
 
 ### Fixing Violations
 
 ```ruby
 # BEFORE - Privacy violation recorded in package_todo.yml
-# app/packages/orders/app/services/orders/invoice_creator.rb
-module Orders
-  class InvoiceCreator
-    def call(order)
-      Billing::Invoice.create!(order: order)  # ❌ Privacy violation
-    end
-  end
-end
+# app/packs/orders_module/app/services/orders_module/order/processor_service.rb
+BillingModule::Invoice::Invoice.create!(order_id: order.id)  # ❌ Privacy violation
 
 # AFTER - Use public API
-module Orders
-  class InvoiceCreator
-    def call(order)
-      Billing.create_invoice(order: order, user: order.user)  # ✅ Fixed!
-    end
-  end
-end
+BillingModule::Invoice::Creator.call(order: order, user: order.user)  # ✅ Fixed!
 
 # Then regenerate package_todo.yml
-# bundle exec packwerk update
+# bundle exec packwerk update-todo
 # Violation will be removed from package_todo.yml
 ```
 
@@ -589,7 +559,7 @@ end
 
 ```ruby
 # Step 1: Start with enforce_privacy: false, enforce_dependencies: false
-# app/packages/billing/package.yml
+# app/packs/billing_module/package.yml
 ---
 enforce_privacy: false
 enforce_dependencies: false
@@ -598,7 +568,7 @@ enforce_dependencies: false
 # Move files into package directories
 
 # Step 3: Define public API
-# Create app/packages/billing/app/public/billing/api.rb
+# Create app/packs/billing_module/app/public/billing_module/invoice/creator.rb
 
 # Step 4: Enable privacy enforcement
 enforce_privacy: true  # Uncomment to start catching privacy violations
@@ -672,15 +642,18 @@ bundle exec packwerk check
 # config/application.rb
 module MyApp
   class Application < Rails::Application
-    # Add package paths to autoload
-    config.paths.add "app/packages", glob: "*/app/{*,*/concerns}", eager_load: true
+    # Autoload app/packs/*/app/* (models, services, public...)
+    config.paths.add "app/packs", glob: "*/app/{*,*/concerns}", eager_load: true
 
-    # Custom inflections
-    config.inflections do |inflect|
-      inflect.acronym "API"
-      inflect.acronym "JSON"
-    end
+    # app/packs is under app/, so without this Rails also eager loads the pack specs
+    Rails.autoloaders.main.ignore(Rails.root.glob("app/packs/*/spec"))
   end
+end
+
+# config/initializers/inflections.rb
+ActiveSupport::Inflector.inflections(:en) do |inflect|
+  inflect.acronym "API"
+  inflect.acronym "JSON"
 end
 ```
 
@@ -692,12 +665,12 @@ Rails.application.routes.draw do
   # Package-specific routes can be defined in package
   # and included here, or defined inline with namespace
 
-  namespace :billing do
+  namespace :billing, module: "billing_module" do    # BillingModule::InvoicesController
     resources :invoices, only: [:index, :show]
     resources :payments, only: [:create]
   end
 
-  namespace :orders do
+  namespace :orders, module: "orders_module" do
     resources :orders do
       member do
         post :confirm
@@ -713,26 +686,22 @@ end
 ```ruby
 # spec/packwerk_spec.rb
 require "rails_helper"
+require "open3"
 
 RSpec.describe "Packwerk" do
-  it "has no privacy violations" do
-    result = `bundle exec packwerk check --packages=app/packs/billing_module`
-    expect(result).not_to include("privacy violation")
+  it "has no violations outside package_todo.yml" do
+    output, status = Open3.capture2e("bundle exec packwerk check")
+    expect(status).to be_success, output
   end
 
-  it "has no dependency violations" do
-    result = `bundle exec packwerk check --packages=app/packs/billing_module`
-    expect(result).not_to include("dependency violation")
-  end
-
-  it "has no circular dependencies" do
-    result = `bundle exec packwerk check`
-    expect(result).not_to include("Circular dependency")
+  it "has valid packages and no circular dependencies" do
+    output, status = Open3.capture2e("bundle exec packwerk validate")
+    expect(status).to be_success, output
   end
 end
 
 # Package-specific tests
-# spec/packages/billing_module_spec.rb
+# spec/packs/billing_module_spec.rb
 require "rails_helper"
 
 RSpec.describe "BillingModule Package" do
@@ -753,15 +722,8 @@ RSpec.describe "BillingModule Package" do
     end
   end
 
-  describe "Privacy" do
-    # Packwerk enforces privacy statically, not at runtime.
-    # Constants are still accessible in Ruby's object space during tests.
-    # Use packwerk check to verify privacy, not NameError expectations.
-    it "reports no privacy violations" do
-      result = `bundle exec packwerk check --packages=app/packs/billing_module`
-      expect(result).not_to include("privacy violation")
-    end
-  end
+  # Packwerk enforces privacy statically, not at runtime: private constants are
+  # still reachable in specs. spec/packwerk_spec.rb covers it, do not expect NameError.
 end
 ```
 
@@ -784,24 +746,21 @@ end
 # ❌ PRIVATE - Not accessible from other packages directly
 module BillingModule
   module Invoice
-    class CreatorService
-      def self.call(order:, user:)
-        new(order: order, user: user).call
-      end
-
+    class CreatorService < ApplicationService
       def initialize(order:, user:)
         @order = order
         @user = user
       end
 
       def call
-        Invoice.create!(
-          order_id: @order.id,
-          user_id: @user.id,
-          amount_cents: @order.total_cents
+        invoice = Invoice.new(
+          order_id: order.id,
+          user_id: user.id,
+          amount_cents: order.total_cents
         )
-        # ✅ Service is pure - returns invoice without side effects
+        # ✅ Service is pure - returns a Result without side effects
         # Controller handles event dispatching
+        invoice.save ? Success(invoice) : Failure(invoice.errors.full_messages.to_sentence)
       end
 
       private
@@ -904,11 +863,8 @@ jobs:
       - name: Check Packwerk violations
         run: bundle exec packwerk check
 
-      - name: Check for new violations
-        run: |
-          # Fail if package_todo.yml files have grown
-          git diff --exit-code '**/package_todo.yml'
-
+      # `check` fails on violations missing from package_todo.yml and on stale entries.
+      # To stop new entries for a package, set enforce_privacy / enforce_dependencies to "strict".
       - name: Validate package.yml files
         run: bundle exec packwerk validate
 ```
@@ -939,31 +895,27 @@ echo "✅ No Packwerk violations"
 
 ```bash
 # Privacy violation
-app/packages/orders/app/models/order.rb:15:0
-Privacy violation: ::Billing::Invoice is private to app/packages/billing
-  but referenced from app/packages/orders
+app/packs/orders_module/app/services/orders_module/order/processor_service.rb:5:8
+Privacy violation: '::BillingModule::Invoice::Invoice' is private to 'app/packs/billing_module' but referenced from 'app/packs/orders_module'.
+Is there a public entrypoint in 'app/packs/billing_module/app/public/' that you can use instead?
 
 # Dependency violation
-app/packages/orders/app/services/order_processor.rb:23:0
-Dependency violation: ::Notifications::EmailService belongs to app/packages/notifications
-  but app/packages/orders does not declare a dependency on it
+app/packs/users_module/app/models/users_module/user/user.rb:3:16
+Dependency violation: ::ApplicationRecord belongs to '.', but 'app/packs/users_module' does not specify a dependency on '.'.
 
-# Circular dependency
-Circular dependency detected:
-  app/packages/orders → app/packages/billing → app/packages/orders
+# Circular dependency (packwerk validate)
+Expected the package dependency graph to be acyclic, but it contains the following circular dependencies:
+  - app/packs/billing_module → app/packs/orders_module → app/packs/billing_module
 ```
 
 ### Finding Violation Location
 
 ```bash
-# Check specific package
-bundle exec packwerk check --packages=app/packages/billing
+# Check references made from one package
+bundle exec packwerk check --packages=app/packs/billing_module
 
 # Check specific file
-bundle exec packwerk check app/packages/billing/app/models/billing/invoice.rb
-
-# Offenses only (no progress output)
-bundle exec packwerk check --offenses-formatter
+bundle exec packwerk check app/packs/billing_module/app/models/billing_module/invoice/invoice.rb
 ```
 
 ## Best Practices
@@ -988,7 +940,8 @@ app/packs/
 
 ```ruby
 # ✅ GOOD - Minimal public API via constant aliases
-# Each alias exposes one service/repo/query — easy to reason about
+# Each alias exposes one service/repo/query and lives in its own file
+# (app/public/billing_module/invoice/creator.rb, .../canceller.rb), as Zeitwerk requires
 module BillingModule
   module Invoice
     Creator   = ::BillingModule::Invoice::CreatorService    # one service

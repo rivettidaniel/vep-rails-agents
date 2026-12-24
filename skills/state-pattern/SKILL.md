@@ -95,14 +95,13 @@ Context → State (interface)
 class Order < ApplicationRecord
   # State: draft, submitted, paid, shipped, delivered, cancelled
 
+  # Not memoized: a cached state would survive reload and with_lock
   def current_state
-    @current_state ||= state_class.new(self)
+    state_class.new(self)
   end
 
   def transition_to(new_state)
-    self.state = new_state
-    @current_state = nil  # Reset cached state
-    save!
+    update!(state: new_state)
   end
 
   # Delegate to current state
@@ -111,11 +110,11 @@ class Order < ApplicationRecord
   end
 
   def pay
-    current_state.pay
+    with_lock { current_state.pay }
   end
 
   def ship
-    current_state.ship
+    with_lock { current_state.ship }
   end
 
   def deliver
@@ -123,7 +122,7 @@ class Order < ApplicationRecord
   end
 
   def cancel
-    current_state.cancel
+    with_lock { current_state.cancel }
   end
 
   def can_be_modified?
@@ -214,8 +213,8 @@ module Orders
     end
 
     def cancel
-      order.transition_to(:cancelled)
       refund_payment if order.payment_started?
+      order.transition_to(:cancelled)
     end
 
     private
@@ -291,17 +290,19 @@ end
 class OrdersController < ApplicationController
   def submit
     @order = current_user.orders.find(params[:id])
+    authorize @order
     @order.submit
     redirect_to @order, notice: "Order submitted successfully"
-  rescue StateTransitionError => e
+  rescue StateTransitionError, ValidationError => e
     redirect_to @order, alert: e.message
   end
 
   def pay
     @order = current_user.orders.find(params[:id])
+    authorize @order
     @order.pay
     redirect_to @order, notice: "Payment processed successfully"
-  rescue StateTransitionError => e
+  rescue StateTransitionError, ValidationError => e
     redirect_to @order, alert: e.message
   end
 end
@@ -314,7 +315,11 @@ class Document < ApplicationRecord
   # States: draft, pending_review, approved, rejected, published
 
   def current_state
-    @current_state ||= "Documents::#{state.to_s.camelize}State".constantize.new(self)
+    "Documents::#{state.to_s.camelize}State".constantize.new(self)
+  end
+
+  def transition_to(new_state)
+    update!(state: new_state)
   end
 
   def submit_for_review
@@ -335,6 +340,21 @@ class Document < ApplicationRecord
 end
 
 module Documents
+  class BaseState
+    attr_reader :document
+
+    def initialize(document)
+      @document = document
+    end
+
+    # Default: every event raises unless the state overrides it
+    %i[submit_for_review approve reject publish].each do |event|
+      define_method(event) do |**|
+        raise StateTransitionError, "Cannot #{event} from #{document.state}"
+      end
+    end
+  end
+
   class DraftState < BaseState
     def submit_for_review
       validate_document!
@@ -391,7 +411,11 @@ class User < ApplicationRecord
   # States: pending, active, suspended, deactivated
 
   def current_state
-    @current_state ||= "Users::#{account_state.to_s.camelize}State".constantize.new(self)
+    "Users::#{account_state.to_s.camelize}State".constantize.new(self)
+  end
+
+  def transition_to(new_state)
+    update!(account_state: new_state)
   end
 
   def activate
@@ -412,6 +436,21 @@ class User < ApplicationRecord
 end
 
 module Users
+  class BaseState
+    attr_reader :user
+
+    def initialize(user)
+      @user = user
+    end
+
+    # Default: every event raises unless the state overrides it
+    %i[activate suspend deactivate].each do |event|
+      define_method(event) do |**|
+        raise StateTransitionError, "Cannot #{event} from #{user.account_state}"
+      end
+    end
+  end
+
   class PendingState < BaseState
     def activate
       user.update!(activated_at: Time.current)
@@ -472,7 +511,11 @@ class Subscription < ApplicationRecord
   # States: trial, active, past_due, cancelled, expired
 
   def current_state
-    @current_state ||= state_class.new(self)
+    "Subscriptions::#{state.to_s.camelize}State".constantize.new(self)
+  end
+
+  def transition_to(new_state)
+    update!(state: new_state)
   end
 
   def activate
@@ -501,6 +544,21 @@ class Subscription < ApplicationRecord
 end
 
 module Subscriptions
+  class BaseState
+    attr_reader :subscription
+
+    def initialize(subscription)
+      @subscription = subscription
+    end
+
+    # Default: every event raises unless the state overrides it
+    %i[activate mark_past_due cancel expire renew].each do |event|
+      define_method(event) do |**|
+        raise StateTransitionError, "Cannot #{event} from #{subscription.state}"
+      end
+    end
+  end
+
   class TrialState < BaseState
     def activate
       process_payment!
@@ -532,6 +590,7 @@ module Subscriptions
 
   class ActiveState < BaseState
     def mark_past_due
+      subscription.update!(past_due_at: Time.current) # Starts the grace period
       subscription.transition_to(:past_due)
       # ✅ State is pure - controller handles mailer
     end
@@ -613,7 +672,7 @@ end
 
 ```ruby
 class Order < ApplicationRecord
-  enum state: {
+  enum :state, {
     draft: 0,
     submitted: 1,
     paid: 2,
@@ -711,14 +770,13 @@ end
 
 ```ruby
 class Order < ApplicationRecord
+  # Not memoized: a cached state would survive reload and with_lock
   def current_state
-    @current_state ||= state_class.new(self)
+    state_class.new(self)
   end
 
   def transition_to(new_state)
-    self.state = new_state
-    @current_state = nil  # Clear cache
-    save!
+    update!(state: new_state)
   end
 
   private
@@ -743,7 +801,7 @@ RSpec.describe Orders::DraftState do
     context 'with valid order' do
       before do
         order.items << create(:item)
-        order.shipping_address = create(:address)
+        order.update!(shipping_address: create(:address))
       end
 
       it 'transitions to submitted' do
@@ -807,6 +865,12 @@ end
 # Test state machine as a whole
 RSpec.describe 'Order state machine' do
   let(:order) { create(:order, state: :draft) }
+
+  before do
+    order.items << create(:item)
+    order.update!(shipping_address: create(:address))
+    allow(PaymentProcessor).to receive(:charge)
+  end
 
   it 'follows happy path' do
     # Draft -> Submitted
@@ -963,7 +1027,7 @@ end
 # States: draft, scheduled, published, archived
 class Post < ApplicationRecord
   def current_state
-    @current_state ||= "Posts::#{status.camelize}State".constantize.new(self)
+    "Posts::#{status.camelize}State".constantize.new(self)
   end
 
   def schedule(publish_at:)
@@ -1066,10 +1130,14 @@ end
 ```ruby
 # 1. Context with state delegation
 class Context < ApplicationRecord
-  enum state: [:state_a, :state_b]
+  enum :state, [:state_a, :state_b]
 
   def current_state
-    @current_state ||= state_class.new(self)
+    state.camelize.constantize.new(self)
+  end
+
+  def transition_to(new_state)
+    update!(state: new_state)
   end
 
   def action

@@ -46,7 +46,7 @@ Ask clarifying questions if requirements are ambiguous.
 | Model spec | Validations, scopes, instance methods | `spec/models/` | Testing `User#full_name` |
 | Request spec | API endpoints, HTTP responses | `spec/requests/` | Testing `POST /api/users` |
 | System spec | Full user flows with JavaScript | `spec/system/` or `spec/e2e/` | Testing login flow |
-| Service spec | Business logic, complex operations | `spec/services/` | Testing `CreateOrderService` |
+| Service spec | Business logic, complex operations | `spec/services/` | Testing `Orders::CreateService` |
 | Job spec | Background job behavior | `spec/jobs/` | Testing `SendEmailJob` |
 
 ## Step 3: Write Failing Spec (RED)
@@ -164,6 +164,8 @@ All specs must pass. If any fail:
 
 ```ruby
 describe 'validations' do
+  subject { build(:user) }  # validate_uniqueness_of needs a record with its NOT NULL columns filled
+
   it { is_expected.to validate_presence_of(:email) }
   it { is_expected.to validate_uniqueness_of(:email).case_insensitive }
   it { is_expected.to validate_length_of(:name).is_at_most(100) }
@@ -196,7 +198,7 @@ end
 
 ```ruby
 describe '#call' do
-  subject(:result) { described_class.new.call(params) }
+  subject(:result) { described_class.call(params) }
 
   context 'with valid params' do
     let(:params) { { email: 'test@example.com' } }

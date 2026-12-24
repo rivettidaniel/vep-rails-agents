@@ -120,6 +120,7 @@ end
 ```ruby
 # spec/policies/event_policy_spec.rb
 require 'rails_helper'
+require 'pundit/rspec'  # permissions / permit
 
 RSpec.describe EventPolicy, type: :policy do
   subject { described_class }
@@ -212,7 +213,7 @@ end
 # app/policies/event_policy.rb
 class EventPolicy < ApplicationPolicy
   def index?
-    true  # Any authenticated user can list
+    user.present?  # Any authenticated user can list
   end
 
   def show?
@@ -220,7 +221,7 @@ class EventPolicy < ApplicationPolicy
   end
 
   def create?
-    true  # Any authenticated user can create
+    user.present?  # Any authenticated user can create
   end
 
   def update?
@@ -234,11 +235,13 @@ class EventPolicy < ApplicationPolicy
   private
 
   def owner?
-    record.account_id == user.account_id
+    user.present? && record.account_id == user.account_id
   end
 
   class Scope < ApplicationPolicy::Scope
     def resolve
+      return scope.none unless user
+
       scope.where(account_id: user.account_id)
     end
   end
@@ -251,7 +254,7 @@ end
 # app/policies/event_policy.rb
 class EventPolicy < ApplicationPolicy
   def index?
-    true
+    user.present?
   end
 
   def show?
@@ -282,7 +285,7 @@ class EventPolicy < ApplicationPolicy
   private
 
   def owner?
-    record.account_id == user.account_id
+    user.present? && record.account_id == user.account_id
   end
 
   def admin?
@@ -299,6 +302,8 @@ class EventPolicy < ApplicationPolicy
 
   class Scope < ApplicationPolicy::Scope
     def resolve
+      return scope.none unless user
+
       if user.admin?
         scope.all
       else
@@ -421,12 +426,16 @@ end
 class ApplicationController < ActionController::Base
   include Pundit::Authorization
 
-  after_action :verify_authorized, except: :index
-  after_action :verify_policy_scoped, only: :index
+  after_action :verify_pundit_authorization
 
   rescue_from Pundit::NotAuthorizedError, with: :user_not_authorized
 
   private
+
+  # No only:/except: here: raise_on_missing_callback_actions rejects them for controllers without #index
+  def verify_pundit_authorization
+    action_name == "index" ? verify_policy_scoped : verify_authorized
+  end
 
   def user_not_authorized
     flash[:alert] = t("pundit.not_authorized")
@@ -439,8 +448,7 @@ end
 
 ```ruby
 class HomeController < ApplicationController
-  skip_after_action :verify_authorized, only: [:index, :about]
-  skip_after_action :verify_policy_scoped, only: [:index, :about]
+  skip_after_action :verify_pundit_authorization, only: [:index, :about]
 
   def index
     # Public page, no authorization needed
@@ -518,11 +526,11 @@ class DashboardPolicy < ApplicationPolicy
   end
 
   def admin_panel?
-    user.admin?
+    user&.admin?
   end
 
   def export_data?
-    user.admin? || user.manager?
+    user&.admin? || user&.manager?
   end
 end
 ```
@@ -548,7 +556,7 @@ end
 # app/policies/event_policy.rb
 class EventPolicy < ApplicationPolicy
   def permitted_attributes
-    if user.admin?
+    if user&.admin?
       [:name, :event_date, :status, :budget_cents, :internal_notes]
     else
       [:name, :event_date, :status, :budget_cents]
@@ -570,7 +578,7 @@ end
 ```ruby
 class EventsController < ApplicationController
   def create
-    @event = current_account.events.build(permitted_attributes(@event))
+    @event = current_account.events.build(permitted_attributes(Event))
     authorize @event
     # ...
   end
@@ -603,15 +611,17 @@ class CommentPolicy < ApplicationPolicy
   private
 
   def owner?
-    record.user_id == user.id
+    user.present? && record.user_id == user.id
   end
 
   def event_owner?
-    record.event.account_id == user.account_id
+    user.present? && record.event.account_id == user.account_id
   end
 
   class Scope < ApplicationPolicy::Scope
     def resolve
+      return scope.none unless user
+
       # Only comments on events user can see
       scope.joins(:event).where(events: { account_id: user.account_id })
     end
@@ -677,7 +687,7 @@ en:
 # Custom error handling
 rescue_from Pundit::NotAuthorizedError do |exception|
   policy_name = exception.policy.class.to_s.underscore
-  message = t("#{policy_name}.#{exception.query}", scope: "pundit", default: :default)
+  message = t("#{policy_name}.#{exception.query}", scope: "pundit", default: :not_authorized)
   redirect_back(fallback_location: root_path, alert: message)
 end
 ```

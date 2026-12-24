@@ -85,7 +85,7 @@ relation.where("name ILIKE '%#{query}%'")
 # ✅ CORRECT — sanitized
 def search(relation, query)
   return relation if query.blank?
-  relation.where('name ILIKE ?', "%#{sanitize_sql_like(query)}%")
+  relation.where('name ILIKE ?', "%#{ActiveRecord::Base.sanitize_sql_like(query)}%")
 end
 ```
 

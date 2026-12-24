@@ -12,23 +12,23 @@ Creates presenters that wrap models for view-specific formatting with specs firs
 
 1. Write failing spec in `spec/presenters/`
 2. Run spec to confirm RED
-3. Implement presenter extending `BasePresenter`
+3. Implement presenter extending `ApplicationPresenter`
 4. Run spec to confirm GREEN
 
 ## Project Conventions
 
 Presenters in this project:
-- Extend `BasePresenter < SimpleDelegator`
+- Extend `ApplicationPresenter < SimpleDelegator`
 - Include ActionView helpers for formatting
 - Delegate model methods via SimpleDelegator
 - Return HTML-safe strings for badges/formatted output
 - Use I18n for all user-facing text
 
-## BasePresenter (Already Exists)
+## ApplicationPresenter (Create It If Missing)
 
 ```ruby
-# app/presenters/base_presenter.rb
-class BasePresenter < SimpleDelegator
+# app/presenters/application_presenter.rb
+class ApplicationPresenter < SimpleDelegator
   include ActionView::Helpers::NumberHelper
   include ActionView::Helpers::DateHelper
   include ActionView::Helpers::UrlHelper
@@ -45,6 +45,11 @@ class BasePresenter < SimpleDelegator
   end
 
   alias_method :object, :model
+
+  # Route helpers: h.event_path(model)
+  def h
+    @view_context
+  end
 end
 ```
 
@@ -139,7 +144,7 @@ bundle exec rspec spec/presenters/[resource]_presenter_spec.rb
 
 ```ruby
 # app/presenters/[resource]_presenter.rb
-class [Resource]Presenter < BasePresenter
+class [Resource]Presenter < ApplicationPresenter
   # Color mapping for Open/Closed Principle
   STATUS_COLORS = {
     active: "bg-green-100 text-green-800",
@@ -218,8 +223,9 @@ end
 
 def days_until
   return nil if event_date.nil?
-  days = (event_date - Date.today).to_i
+  days = (event_date - Date.current).to_i
   case days
+  when ...0 then I18n.t("presenters.event.past")
   when 0 then I18n.t("presenters.event.today")
   when 1 then I18n.t("presenters.event.tomorrow")
   when 2..7 then I18n.t("presenters.event.days_from_now", count: days)
@@ -294,7 +300,7 @@ end
 ## Checklist
 
 - [ ] Spec written first (RED)
-- [ ] Extends `BasePresenter`
+- [ ] Extends `ApplicationPresenter`
 - [ ] Delegation tested
 - [ ] HTML output is `html_safe`
 - [ ] Uses I18n for all text

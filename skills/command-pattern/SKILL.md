@@ -20,7 +20,7 @@ Client → Command → Receiver
         Invoker
 ```
 
-1. **Command (Interface)** - Declares `execute()` method
+1. **Command (Interface)** - Declares `call` (and `undo` if reversible)
 2. **Concrete Command** - Implements specific operation, delegates to Receiver
 3. **Receiver** - Contains actual business logic
 4. **Invoker** - Stores and executes commands without knowing details
@@ -125,16 +125,11 @@ module Posts
     include Dry::Monads[:result]
 
     def publish(post)
-      ActiveRecord::Base.transaction do
-        post.update!(
-          status: :published,
-          published_at: Time.current
-        )
-
-        # Side effects
-        NotificationService.notify_subscribers(post)
-        SearchIndexer.index(post)
-      end
+      # No side effects here: the controller triggers them after success
+      post.update!(
+        status: :published,
+        published_at: Time.current
+      )
 
       Success(post)
     rescue StandardError => e
@@ -183,9 +178,9 @@ class CommandInvoker
   def redo
     return Failure("Nothing to redo") if @current_position >= @history.size - 1
 
-    @current_position += 1
-    command = @history[@current_position]
-    command.call
+    result = @history[@current_position + 1].call
+    @current_position += 1 if result.success?
+    result
   end
 
   def can_undo?
@@ -215,6 +210,8 @@ class PostsController < ApplicationController
     result = invoker.execute(command)
 
     if result.success?
+      NotificationService.notify_subscribers(@post)
+      SearchIndexer.index(@post)
       redirect_to @post, notice: "Post published"
     else
       redirect_to @post, alert: result.failure
@@ -222,6 +219,7 @@ class PostsController < ApplicationController
   end
 
   def undo
+    authorize Post, :undo?
     result = invoker.undo
 
     if result.success?
@@ -232,6 +230,7 @@ class PostsController < ApplicationController
   end
 
   def redo
+    authorize Post, :redo?
     result = invoker.redo
 
     if result.success?
@@ -247,9 +246,10 @@ class PostsController < ApplicationController
   # serialized to a cookie-based session. For undo/redo across requests,
   # persist command history in the database (e.g., a command_logs table)
   # and reconstruct the invoker from stored records.
-  # For single-request use (e.g., within a job or service), memoize per request:
+  # PersistentInvoker is in reference/undo-redo-pattern.md; its commands need to_h/from_h.
+  # CommandInvoker is only for undo within one request, job or service.
   def invoker
-    @invoker ||= CommandInvoker.new
+    @invoker ||= PersistentInvoker.new(user: current_user)
   end
 end
 ```
@@ -273,10 +273,15 @@ class CompositeCommand < ApplicationCommand
 
   def call
     results = []
+    executed = []
 
     @commands.each do |command|
       result = command.call
-      return result if result.failure?
+      if result.failure?
+        executed.reverse_each(&:undo) # The invoker never stores a failed macro
+        return result
+      end
+      executed << command
       results << result.value!
     end
 
@@ -298,7 +303,6 @@ end
 macro = CompositeCommand.new
 macro.add(Posts::PublishCommand.new(post: post1))
 macro.add(Posts::PublishCommand.new(post: post2))
-macro.add(Emails::SendNewsletterCommand.new(posts: [post1, post2]))
 
 result = invoker.execute(macro)
 ```
@@ -327,8 +331,10 @@ class PublishPostJob < ApplicationJob
 
   def perform(post_id)
     post = Post.find(post_id)
-    command = Posts::PublishCommand.new(post: post)
-    command.call
+    return if post.published?
+
+    result = Posts::PublishCommand.new(post: post).call
+    raise result.failure if result.failure?
   end
 end
 ```
@@ -367,7 +373,8 @@ end
 # app/mementos/post_memento.rb
 class PostMemento
   def initialize(post)
-    @state = post.attributes.dup.freeze
+    # Only editable fields: restoring every column breaks lock_version and can reset counters
+    @state = post.slice(:title, :content, :status, :published_at).freeze
   end
 
   def restore(post)
@@ -382,7 +389,7 @@ end
 # app/commands/auditable_command.rb
 class AuditableCommand < ApplicationCommand
   def call
-    result = super
+    result = perform
 
     if result.success?
       log_execution(result.value!)
@@ -417,6 +424,7 @@ end
 # app/commands/posts/publish_command.rb
 module Posts
   class PublishCommand < AuditableCommand
+    # Implement #perform, not #call: #call does the logging
     # ... implementation
   end
 end
@@ -427,6 +435,8 @@ end
 ```ruby
 # spec/commands/posts/publish_command_spec.rb
 RSpec.describe Posts::PublishCommand do
+  include Dry::Monads[:result]
+
   let(:post) { create(:post, :draft) }
   let(:publisher) { instance_double(Posts::Publisher) }
   let(:command) { described_class.new(post: post, publisher: publisher) }
@@ -470,17 +480,18 @@ RSpec.describe Posts::PublishCommand do
   describe "#undo" do
     context "when command was executed" do
       before do
-        allow(publisher).to receive(:publish).and_return(Success(post))
+        allow(publisher).to receive(:publish) do |record|
+          record.update!(status: :published, published_at: Time.current)
+          Success(record)
+        end
         command.call
       end
 
       it "restores previous state" do
-        original_status = post.status
-
         result = command.undo
 
         expect(result).to be_success
-        expect(post.reload.status).to eq(original_status)
+        expect(post.reload.status).to eq("draft")
       end
     end
 
@@ -535,10 +546,10 @@ setup.add(Projects::CreateCommand.new(attributes: project_attrs))
 setup.add(Teams::AssignCommand.new(team: team))
 setup.add(Tasks::CreateBulkCommand.new(tasks: task_list))
 
-invoker.execute(setup)
+result = invoker.execute(setup) # On failure the macro undoes its own steps
 
-# If something goes wrong, undo entire setup
-invoker.undo if setup_failed?
+# Later, the user can revert the whole setup
+invoker.undo if result.success? && user_cancelled?
 ```
 
 ### 3. E-commerce Order Processing
@@ -556,8 +567,9 @@ transaction.add(order_command)
 
 result = invoker.execute(transaction)
 
-# Automatic rollback on failure
-invoker.undo if result.failure?
+# On failure CompositeCommand already undid its steps. Do not call invoker.undo here:
+# it would undo the previous, unrelated command.
+result.failure if result.failure?
 ```
 
 ## Benefits
@@ -565,7 +577,7 @@ invoker.undo if result.failure?
 ✅ **Decoupling** - Invokers don't know command details
 ✅ **Open/Closed** - Add new commands without changing invokers
 ✅ **Undo/Redo** - Natural support for reversible operations
-✅ **Queuing** - Commands are objects, easily serialized
+✅ **Queuing** - A job takes the IDs, rebuilds the command and runs it
 ✅ **Composability** - Build complex operations from simple ones
 ✅ **Audit Trail** - Every command is logged
 
@@ -577,7 +589,7 @@ invoker.undo if result.failure?
 
 ## Checklist
 
-- [ ] Command implements `execute()` method
+- [ ] Command implements `call` (the invoker's `execute` runs it)
 - [ ] Command delegates to Receiver (doesn't do work itself)
 - [ ] Reversible commands implement `undo()` method
 - [ ] Invoker maintains command history

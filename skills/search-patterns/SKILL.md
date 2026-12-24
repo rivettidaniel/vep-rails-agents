@@ -46,7 +46,7 @@ class Post < ApplicationRecord
         dictionary:     "english",  # stemming: "running" matches "run"
         tsvector_column: "search_vector"  # optional pre-computed column
       },
-      trigram: { threshold: 0.3 }  # handles partial matches
+      trigram: { threshold: 0.3 }  # partial matches; needs a migration with enable_extension "pg_trgm"
     }
 end
 
@@ -69,6 +69,10 @@ class User < ApplicationRecord
   multisearchable against: [:name, :email]
 end
 
+# Setup, or every save raises "relation pg_search_documents does not exist":
+#   bin/rails g pg_search:migration:multisearch && bin/rails db:migrate
+# Index existing rows once: PgSearch::Multisearch.rebuild(Post)
+
 # Search across all models
 PgSearch.multisearch("john")
 # => [PgSearch::Document, ...] — call .searchable to get the original record
@@ -77,7 +81,7 @@ results = PgSearch.multisearch("john").includes(:searchable).map(&:searchable)
 
 ### Performance: pre-computed tsvector column
 
-For large tables, pre-compute the search vector with a DB trigger instead of computing on every query:
+For large tables, pre-compute the search vector with a DB trigger instead of computing on every query. Set `config.active_record.schema_format = :sql`, because `schema.rb` does not dump triggers and the test database would not have this one:
 
 ```ruby
 # Migration
@@ -92,6 +96,7 @@ class AddSearchVectorToPosts < ActiveRecord::Migration[8.1]
       BEGIN
         NEW.search_vector :=
           setweight(to_tsvector('english', coalesce(NEW.title, '')), 'A') ||
+          setweight(to_tsvector('english', coalesce(NEW.excerpt, '')), 'B') ||
           setweight(to_tsvector('english', coalesce(NEW.body, '')), 'C');
         RETURN NEW;
       END;
@@ -102,11 +107,16 @@ class AddSearchVectorToPosts < ActiveRecord::Migration[8.1]
       FOR EACH ROW EXECUTE FUNCTION posts_search_vector_update();
     SQL
 
-    # Backfill existing rows
-    execute "UPDATE posts SET search_vector = NULL"
+    # Backfill existing rows from db/data/ (see the `data-migrations` skill), where the trigger fills them:
+    # Post.in_batches.update_all("search_vector = NULL")
   end
 
   def down
+    # Without this, every write to posts fails: record "new" has no field "search_vector"
+    execute <<~SQL
+      DROP TRIGGER posts_search_vector_trigger ON posts;
+      DROP FUNCTION posts_search_vector_update();
+    SQL
     remove_column :posts, :search_vector
   end
 end
@@ -123,7 +133,7 @@ module Posts
           .then { |r| full_text_search(r, params[:q]) }
           .then { |r| filter_by_status(r, params[:status]) }
           .then { |r| filter_by_author(r, params[:author_id]) }
-          .order(params[:sort] == "oldest" ? :created_at : { created_at: :desc })
+          .then { |r| sort(r, params) }
     end
 
     private
@@ -142,6 +152,12 @@ module Posts
       return relation if author_id.blank?
       relation.where(author_id: author_id)
     end
+
+    # pg_search already orders by rank: keep that unless a sort was requested
+    def sort(relation, params)
+      return relation if params[:q].present? && params[:sort].blank?
+      relation.reorder(created_at: params[:sort] == "oldest" ? :asc : :desc)
+    end
   end
 end
 ```
@@ -156,7 +172,7 @@ For a basic search bar with one field, no gem is needed:
 # In a Query Object
 def full_text_search(relation, query)
   return relation if query.blank?
-  relation.where("title ILIKE ?", "%#{sanitize_sql_like(query)}%")
+  relation.where("title ILIKE ?", "%#{ActiveRecord::Base.sanitize_sql_like(query)}%")
 end
 
 # Model concern for reuse
@@ -176,6 +192,24 @@ Ransack generates search forms without custom query logic. Best for admin panels
 ```ruby
 # Gemfile
 gem "ransack"
+
+# app/models/post.rb — required: ransack raises on anything that is not listed
+class Post < ApplicationRecord
+  def self.ransackable_attributes(_auth_object = nil)
+    %w[title status created_at]
+  end
+
+  def self.ransackable_associations(_auth_object = nil)
+    %w[author]
+  end
+end
+
+# app/models/author.rb — for author_name_cont
+class Author < ApplicationRecord
+  def self.ransackable_attributes(_auth_object = nil)
+    %w[name]
+  end
+end
 ```
 
 ### Controller
@@ -253,10 +287,13 @@ Use only when you need fuzzy matching, typo tolerance, or faceted filters at sca
 ```ruby
 # Gemfile
 gem "searchkick"
+gem "elasticsearch" # or "opensearch-ruby"
 
 # Model
 class Product < ApplicationRecord
-  searchkick word_start: [:name],
+  # callbacks: false — no after_commit reindex. Call product.reindex from the controller after saving
+  searchkick callbacks: false,
+             word_start: [:name],
              text_middle: [:description],
              filterable: [:category, :brand, :active]
 

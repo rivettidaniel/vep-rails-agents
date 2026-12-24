@@ -29,7 +29,7 @@ db/data/20240101_backfill_order_statuses.rb  ← data only (data_migrate gem)
 | Transforming data format (snake_case → camelCase) | Yes |
 | Deduplicating records | Yes |
 | Populating a denormalized column | Yes |
-| Setting a default value for existing rows | Yes — not in schema migration |
+| Setting a value for existing rows | Yes. Exception: a new column with a constant default, which `add_column ... default:` fills instantly |
 | Creating records for new feature (seeds) | Sometimes — use seeds for dev, data migration for prod |
 | Dropping a column | No — schema migration |
 
@@ -50,20 +50,20 @@ Data Migration Implementation:
 
 ```ruby
 # Gemfile
-gem "data_migrate", "~> 9.4"
+gem "data_migrate", "~> 11.5"
 ```
 
 ```bash
 bundle install
-bundle exec rails data_migrate:install:migrations   # creates db/data/ directory
+bin/rails generate data_migration backfill_user_full_names   # creates db/data/<timestamp>_backfill_user_full_names.rb
 ```
 
 **Available commands:**
 
 ```bash
 bundle exec rails db:migrate:with_data      # runs schema + data migrations together
-bundle exec rails db:data:migrate           # runs only data migrations
-bundle exec rails db:data:rollback          # rolls back last data migration
+bundle exec rails data:migrate              # runs only data migrations
+bundle exec rails data:rollback             # rolls back last data migration
 bundle exec rails db:migrate:status:with_data  # shows status of both
 ```
 
@@ -88,6 +88,9 @@ end
 # db/data/20240101120001_backfill_user_full_names.rb
 class BackfillUserFullNames < ActiveRecord::Migration[8.1]
   # ✅ No DDL here — only data transformations
+
+  # Without this the whole file is one transaction: batches hold their row locks until the end
+  disable_ddl_transaction!
 
   def up
     User.find_in_batches(batch_size: 1_000) do |batch|
@@ -122,7 +125,8 @@ end
 ### update_all — Fast Bulk Update (No Callbacks)
 
 ```ruby
-# ✅ Single SQL UPDATE — fastest for simple transformations
+# ✅ Single SQL UPDATE — fastest on small tables. It locks every matching row until it commits,
+# so on large tables use in_batches (below)
 def up
   # Set status based on existing column value
   Order.where(paid_at: nil).update_all(status: "pending")
@@ -172,16 +176,16 @@ For large tables (>1M rows), running a data migration at deploy time blocks the 
 ```
 Step 1 — Schema migration:
   Add column (nullable, no default)
-  Deploy app code that writes to NEW column but reads from OLD
+  Deploy app code that writes to BOTH columns and still reads from OLD
 
 Step 2 — Data migration (off-hours or background job):
   Backfill the new column in batches
   Monitor progress — can be stopped and resumed
 
-Step 3 — Cleanup migration:
-  Add NOT NULL constraint
-  Remove old column if applicable
-  Deploy app code that reads from NEW column only
+Step 3 — Switch and clean up:
+  Deploy app code that uses the NEW column only (old one in ignored_columns)
+  Add NOT NULL constraint (see `database-migrations` Pattern 2)
+  Remove old column in a later migration, if applicable
 ```
 
 **Background job backfill alternative (for very large tables):**
@@ -213,7 +217,8 @@ class BackfillLedgerAccounts < ActiveRecord::Migration[8.1]
   end
 
   def down
-    LedgerAccount.delete_all
+    # Backfilled rows cannot be told apart from accounts created since
+    raise ActiveRecord::IrreversibleMigration
   end
 end
 ```
@@ -243,6 +248,7 @@ RSpec.describe BackfillUserFullNames do
 
   describe "#down" do
     before do
+      create(:user, first_name: "Jane", last_name: "Doe")
       described_class.new.up
       described_class.new.down
     end

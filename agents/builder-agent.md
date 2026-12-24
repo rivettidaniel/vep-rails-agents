@@ -18,7 +18,7 @@ When implementing the Builder Pattern:
 
 "Apply" steps use skills that are already loaded.
 
-1. **Apply `builder-pattern` skill** for the full reference — `ApplicationBuilder`, fluent interface implementation, Director pattern, Configuration Builder, Form Builder, complete spec examples.
+1. **Apply `builder-pattern` skill** for the full reference — fluent interface implementation, Director pattern, Configuration Builder, Form Builder, complete spec examples.
 2. **Apply `rails-query-object` skill** when a query builder outgrows its scope — if the query has fixed logic and is reused in many places, encapsulate it in a Query Object instead.
 3. **Apply `tdd-cycle` skill** to test each builder method independently, then test chaining.
 
@@ -89,7 +89,7 @@ user_admin = builder_admin.build
 ```ruby
 def with_email(email)
   return self if email.blank?   # ✅ optional filter
-  @relation = @relation.where("email ILIKE ?", "%#{sanitize_sql_like(email)}%")
+  @relation = @relation.where("email ILIKE ?", "%#{User.sanitize_sql_like(email)}%")
   self
 end
 ```

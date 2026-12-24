@@ -100,7 +100,7 @@ end
 # spec/forms/registration_form_spec.rb
 require 'rails_helper'
 
-RSpec.describe RegistrationForm do
+RSpec.describe RegistrationForm, type: :model do  # type: :model loads the shoulda matchers
   describe "validations" do
     it { is_expected.to validate_presence_of(:email) }
     it { is_expected.to validate_presence_of(:password) }
@@ -376,7 +376,7 @@ class EventSearchForm < ApplicationForm
   end
 
   def sanitize_like(term)
-    term.gsub(/[%_]/) { |x| "\\#{x}" }
+    ActiveRecord::Base.sanitize_sql_like(term)
   end
 end
 ```
@@ -487,21 +487,10 @@ class ContactForm < ApplicationForm
   validates :subject, presence: true
   validates :message, presence: true, length: { minimum: 10 }
 
+  # Nothing to persist. The controller sends the mail once save returns true:
+  #   ContactMailer.inquiry(**@form.attributes.symbolize_keys).deliver_later
   def save
-    return false unless valid?
-    deliver_email
-    true
-  end
-
-  private
-
-  def deliver_email
-    ContactMailer.inquiry(
-      name: name,
-      email: email,
-      subject: subject,
-      message: message
-    ).deliver_later
+    valid?
   end
 end
 ```

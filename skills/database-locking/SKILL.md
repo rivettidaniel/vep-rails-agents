@@ -29,15 +29,15 @@ Acquires a row-level `SELECT FOR UPDATE` lock. Other transactions block until yo
 ```ruby
 # Option A: with_lock (wraps in transaction automatically)
 def call
-  account = LedgerAccount.find(user_id)
+  account = LedgerAccount.find_by!(user_id: user_id)
   account.with_lock do
-    # No other transaction can read/write this row until block exits
+    # Other writers and lockers wait until the block exits. Plain SELECTs do not: they read the old row
     new_balance = account.balance - amount
 
     raise InsufficientFunds if new_balance.negative?
 
     account.update!(balance: new_balance)
-    LedgerEvent.create!(type: :withdrawal, amount: amount, user_id: user_id)
+    LedgerEvent.create!(kind: :withdrawal, amount: amount, user_id: user_id)
   end
   Success(account.reload.balance)
 rescue InsufficientFunds => e
@@ -46,14 +46,14 @@ end
 
 # Option B: lock! inside an existing transaction
 ActiveRecord::Base.transaction do
-  account = LedgerAccount.find(user_id)
+  account = LedgerAccount.find_by!(user_id: user_id)
   account.lock!   # SELECT ... FOR UPDATE — blocks until acquired
   account.update!(balance: account.balance - amount)
 end
 
 # Option C: lock at query time (multiple rows)
 ActiveRecord::Base.transaction do
-  accounts = LedgerAccount.where(user_id: user_ids).lock
+  accounts = LedgerAccount.where(user_id: user_ids).order(:id).lock  # fixed order prevents deadlocks
   # ... process accounts
 end
 ```
@@ -69,13 +69,16 @@ Raises immediately if lock cannot be acquired, instead of blocking.
 **Use when:** Non-critical operations where you prefer to retry later over waiting.
 
 ```ruby
-ActiveRecord::Base.transaction do
-  account = LedgerAccount.find(user_id)
-  account.lock!("FOR UPDATE NOWAIT")  # Raises PG::LockNotAvailable immediately
-  account.update!(balance: account.balance - amount)
-rescue ActiveRecord::LockWaitTimeout, ActiveRecord::StatementInvalid => e
-  # Can retry or return a busy signal to caller
-  raise Concurrent::RetryableLockError, "Account is being modified — try again"
+def call
+  ActiveRecord::Base.transaction do
+    account = LedgerAccount.find_by!(user_id: user_id)
+    account.lock!("FOR UPDATE NOWAIT")  # Raises ActiveRecord::LockWaitTimeout immediately
+    account.update!(balance: account.balance - amount)
+    Success(account.balance)
+  end
+rescue ActiveRecord::LockWaitTimeout
+  # Busy signal: the caller can retry later
+  Failure("Account is being modified — try again")
 end
 ```
 
@@ -90,12 +93,15 @@ Skips rows already locked by other workers. Enables parallel job processing from
 ```ruby
 # app/services/outbox/relay_service.rb — canonical SKIP LOCKED usage
 def call
-  OutboxMessage
-    .pending
-    .order(:created_at)
-    .limit(100)
-    .lock("FOR UPDATE SKIP LOCKED")
-    .each { |msg| publish(msg) }
+  # Row locks last only as long as the transaction that takes them
+  OutboxMessage.transaction do
+    OutboxMessage
+      .pending
+      .order(:created_at)
+      .limit(100)
+      .lock("FOR UPDATE SKIP LOCKED")
+      .each { |msg| publish(msg) }
+  end
 end
 
 # Pattern: multiple workers can run simultaneously, each gets different rows
@@ -122,7 +128,8 @@ end
 # Service — catch StaleObjectError
 def call
   order = Order.find(order_id)
-  order.update!(status: :processing, lock_version: order.lock_version)
+  # lock_version: the one the user loaded (hidden form field), not the fresh record's
+  order.update!(status: :processing, lock_version: lock_version)
   Success(order)
 rescue ActiveRecord::StaleObjectError
   Failure("Order was modified by another process — please reload and retry")
@@ -144,7 +151,7 @@ PostgreSQL session-level or transaction-level locks identified by an integer key
 # app/services/advisory_lock_service.rb
 class AdvisoryLockService
   def self.with_lock(key, &block)
-    lock_key = key.hash & 0x7FFFFFFF  # Positive integer
+    lock_key = Zlib.crc32(key)  # Same integer in every process. String#hash is seeded per process
 
     ActiveRecord::Base.connection.execute("SELECT pg_advisory_lock(#{lock_key})")
     block.call
@@ -154,7 +161,7 @@ class AdvisoryLockService
 
   # Try-and-skip variant: returns false if lock unavailable
   def self.try_lock(key, &block)
-    lock_key = key.hash & 0x7FFFFFFF
+    lock_key = Zlib.crc32(key)
     result   = ActiveRecord::Base.connection.execute(
       "SELECT pg_try_advisory_lock(#{lock_key})"
     ).first["pg_try_advisory_lock"]
@@ -234,7 +241,7 @@ Two processes should never run the same task simultaneously?
 └─ YES → Advisory lock (pg_advisory_lock)
 
 Multiple rows must be read and updated atomically (transfer between accounts)?
-└─ YES → Serializable isolation
+└─ YES → Lock the rows in a fixed order (full example below), or serializable isolation with retries
 
 One request runs fast and lock contention is acceptable?
 └─ YES → Pessimistic lock (simple, correct)
@@ -258,6 +265,9 @@ module Ledger
     end
 
     def call
+      # A negative amount would pull money out of the target account
+      return Failure("Amount must be positive") unless amount.positive?
+
       ActiveRecord::Base.transaction do
         # Lock BOTH accounts in consistent order (lower ID first) to prevent deadlocks
         accounts = LedgerAccount
@@ -314,6 +324,7 @@ def lock_accounts_for_transfer(user_id_a, user_id_b)
     .where(user_id: [user_id_a, user_id_b])
     .order(:id)         # Consistent ordering prevents deadlocks
     .lock("FOR UPDATE")
+    .load               # A relation is lazy: take the locks now. Call inside a transaction
 end
 ```
 
@@ -321,8 +332,8 @@ end
 
 ```ruby
 RSpec.describe Ledger::ProcessTransferService do
-  let(:source) { create(:ledger_account, user_id: 1, balance: 10_000) }
-  let(:target) { create(:ledger_account, user_id: 2, balance: 0) }
+  let(:source) { create(:ledger_account, balance: 10_000) }
+  let(:target) { create(:ledger_account, balance: 0) }
 
   it "transfers amount between accounts atomically" do
     result = described_class.call(
@@ -354,9 +365,9 @@ end
 
 ## Anti-Patterns to Avoid
 
-1. **`lock!` outside a transaction** — raises `ActiveRecord::TransactionIsolationError`; always wrap in `transaction` or use `with_lock`
+1. **`lock!` outside a transaction** — raises nothing, but the lock is released as soon as the SELECT ends; always wrap in `transaction` or use `with_lock`
 2. **Locking in controller** — locking belongs in service objects; controllers should only call services
 3. **Long locks around external API calls** — acquire lock, do DB work, release lock, THEN call the API
 4. **Missing lock ordering** — acquiring multiple locks in inconsistent order causes deadlocks
 5. **Optimistic lock on high-contention rows** — `StaleObjectError` storms under high load; use pessimistic lock instead
-6. **Advisory lock key collisions** — use namespaced keys (`"balance_refresh_user_#{id}"`) hashed to integers; document key space
+6. **Advisory lock key collisions** — use namespaced keys (`"balance_refresh_user_#{id}"`) turned into integers with a stable digest (`Zlib.crc32`, never `String#hash`); document key space

@@ -144,7 +144,7 @@ class DashboardStatsQuery
 
   def upcoming_events(limit: 3)
     account.events
-      .where("event_date >= ?", Date.today)
+      .where("event_date >= ?", Date.current)
       .order(event_date: :asc)
       .limit(limit)
   end
@@ -201,11 +201,15 @@ end
 ```ruby
 # Simple query
 def index
+  authorize Lead
+  skip_policy_scope  # the query is already scoped to current_account
   @leads_by_status = LeadsByStatusQuery.new(account: current_account).call
 end
 
 # Aggregation query with presenter
 def index
+  authorize :dashboard, :show?
+  skip_policy_scope  # the query is already scoped to the user's account
   stats_query = DashboardStatsQuery.new(user: current_user)
   @stats = DashboardStatsPresenter.new(stats_query)
 end

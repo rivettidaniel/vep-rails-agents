@@ -36,7 +36,7 @@ class ActiveEventsQuery
   end
 
   def call(date_range: nil)
-    scope = account.events.where(status: :active)
+    scope = account.events.where(status: :confirmed)
     scope = scope.where(event_date: date_range) if date_range
     scope.includes(:venue, :vendors).order(event_date: :asc)
   end
@@ -60,8 +60,7 @@ class RevenueStatsQuery
     {
       total: total_revenue,
       by_period: revenue_by_period(period),
-      by_category: revenue_by_category,
-      growth_rate: calculate_growth
+      by_category: revenue_by_category
     }
   end
 
@@ -87,7 +86,7 @@ class RevenueStatsQuery
     account.orders.completed
       .joins(line_items: :product)
       .group("products.category")
-      .sum(:total_cents)
+      .sum("line_items.quantity * line_items.unit_price_cents") # not orders.total_cents: the join repeats it per line
   end
 end
 ```
@@ -179,7 +178,7 @@ class VendorSearchQuery
   end
 
   def sanitize_like(term)
-    term.gsub(/[%_]/) { |x| "\\#{x}" }
+    ActiveRecord::Base.sanitize_sql_like(term)
   end
 end
 ```
@@ -203,11 +202,10 @@ class EventReportQuery
       .includes(:venue, :vendors, :attendees)
       .select(
         "events.*",
-        "COUNT(DISTINCT attendees.id) as attendee_count",
-        "SUM(event_vendors.amount_cents) as total_vendor_cost"
+        "(SELECT COUNT(*) FROM attendees WHERE attendees.event_id = events.id) AS attendee_count",
+        "(SELECT COALESCE(SUM(event_vendors.amount_cents), 0) FROM event_vendors " \
+        "WHERE event_vendors.event_id = events.id) AS total_vendor_cost"
       )
-      .joins(:attendees, :event_vendors)
-      .group("events.id")
       .order(event_date: :asc)
   end
 end
@@ -258,12 +256,12 @@ end
 ```ruby
 # GOOD
 def call
-  account.events.where(status: :active)
+  account.events.where(status: :confirmed)
 end
 
 # BAD - Security risk!
 def call
-  Event.where(account_id: account.id, status: :active)
+  Event.where(status: :confirmed)
 end
 ```
 
@@ -274,8 +272,8 @@ RSpec.describe ActiveEventsQuery do
   let(:account) { create(:account) }
   let(:other_account) { create(:account) }
 
-  let!(:our_event) { create(:event, account: account) }
-  let!(:their_event) { create(:event, account: other_account) }
+  let!(:our_event) { create(:event, :confirmed, account: account) }
+  let!(:their_event) { create(:event, :confirmed, account: other_account) }
 
   it "only returns events for the account" do
     result = described_class.new(account: account).call
@@ -293,7 +291,7 @@ end
 # Queries return relations, enabling chaining
 events = ActiveEventsQuery.new(account: account).call
 upcoming = events.where("event_date > ?", Date.current)
-paginated = upcoming.page(params[:page]).per(20)
+paginated = upcoming.paginate(page: params[:page], per_page: 20)
 ```
 
 ### Query Composition
@@ -319,12 +317,14 @@ end
 ```ruby
 class EventsController < ApplicationController
   def index
+    authorize Event
     @events = ActiveEventsQuery.new(account: current_account)
       .call
-      .page(params[:page])
+      .paginate(page: params[:page], per_page: 20)
   end
 
   def dashboard
+    authorize Event, :index?
     @stats = DashboardStatsQuery.new(user: current_user)
   end
 end

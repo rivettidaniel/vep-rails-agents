@@ -121,7 +121,7 @@ class NotificationFactory
 
   # Static factory using metaprogramming instead of case statement
   def self.for(type)
-    factory_class_name = FACTORIES[type]
+    factory_class_name = FACTORIES[type.to_sym]
     raise ArgumentError, "Unknown notification type: #{type}" unless factory_class_name
 
     Object.const_get(factory_class_name).new
@@ -229,13 +229,9 @@ class ReportFactory
     csv: CsvFormatter
   }.freeze
 
-  def create_report(data:)
-    raise NotImplementedError
-  end
-
   # Uses metaprogramming instead of case statement
   def self.for(format)
-    formatter_class = FORMATTERS[format]
+    formatter_class = FORMATTERS[format.to_sym]
     raise ArgumentError, "Unknown format: #{format}" unless formatter_class
 
     new(formatter_class)
@@ -287,7 +283,7 @@ end
 class TokenAuthProvider < AuthProvider
   def authenticate(credentials)
     decoded = JWT.decode(credentials[:token], Rails.application.secret_key_base)
-    User.find(decoded[0]['user_id'])
+    User.find_by(id: decoded[0]['user_id'])
   rescue JWT::DecodeError
     nil
   end
@@ -307,6 +303,7 @@ class AuthProviderFactory
 
   # Uses metaprogramming instead of case statement
   def self.for(type, **options)
+    type = type.to_sym
     factory_class_name = FACTORIES[type]
     raise ArgumentError, "Unknown auth type: #{type}" unless factory_class_name
 
@@ -329,7 +326,8 @@ if user = provider.authenticate(credentials)
   sign_in(user)
   redirect_to dashboard_path
 else
-  render :new, alert: "Authentication failed"
+  flash.now[:alert] = "Authentication failed"
+  render :new, status: :unprocessable_entity
 end
 ```
 
@@ -349,7 +347,7 @@ class PaymentProcessorFactory
 
   # Uses metaprogramming instead of case statement
   def self.for(gateway)
-    factory_class_name = FACTORIES[gateway]
+    factory_class_name = FACTORIES[gateway.to_sym]
     raise ArgumentError, "Unknown gateway: #{gateway}" unless factory_class_name
 
     Object.const_get(factory_class_name).new
@@ -405,7 +403,7 @@ end
 
 ```ruby
 class NotificationFactory
-  # Registry of available factories (can be extended via configuration)
+  # Registry of available factories (frozen: add new types here)
   FACTORIES = {
     email: 'EmailNotificationFactory',
     sms: 'SmsNotificationFactory',
@@ -419,7 +417,7 @@ class NotificationFactory
 
   # Static factory using metaprogramming (no case statement!)
   def self.for(type)
-    factory_class_name = FACTORIES[type]
+    factory_class_name = FACTORIES[type.to_sym]
     raise ArgumentError, "Unknown type: #{type}" unless factory_class_name
 
     # Dynamically instantiate the factory class
@@ -431,8 +429,7 @@ end
 **Benefits of this approach:**
 - ✅ **Open/Closed Principle**: Add new types by registering in FACTORIES hash
 - ✅ **No case statements**: Scales better as you add more types
-- ✅ **Easy to test**: Can stub FACTORIES for testing
-- ✅ **Configuration-driven**: Can load FACTORIES from config/initializers
+- ✅ **Easy to test**: Replace FACTORIES with `stub_const` in specs
 
 ### 4. Prefer Composition Over Inheritance
 
@@ -445,11 +442,11 @@ class Report
 end
 
 class PdfReport < Report
-  def generate; # PDF logic; end
+  def generate; end # PDF logic
 end
 
 class ExcelReport < Report
-  def generate; # Excel logic; end
+  def generate; end # Excel logic
 end
 
 # ✅ Composition approach - single class with injected strategy
@@ -458,7 +455,7 @@ class ReportFormatter
 end
 
 class PdfFormatter < ReportFormatter
-  def format(data); # PDF logic; end
+  def format(data); end # PDF logic
 end
 
 class Report
@@ -474,9 +471,13 @@ end
 
 # Factory injects the appropriate formatter
 class ReportFactory
+  FORMATTERS = { pdf: PdfFormatter }.freeze
+
   def self.for(format)
-    formatter = FORMATTERS[format].new
-    new(formatter)
+    formatter_class = FORMATTERS[format.to_sym]
+    raise ArgumentError, "Unknown format: #{format}" unless formatter_class
+
+    new(formatter_class.new)
   end
 
   def initialize(formatter)
@@ -523,8 +524,8 @@ end
 ```ruby
 # Shared examples for product interface
 RSpec.shared_examples 'a notification' do
-  it 'responds to send' do
-    expect(subject).to respond_to(:send)
+  it 'responds to deliver' do
+    expect(subject).to respond_to(:deliver)
   end
 
   it 'responds to recipient' do
@@ -534,6 +535,8 @@ end
 
 # Test concrete product
 RSpec.describe EmailNotification do
+  subject { described_class.new(user: build(:user), message: 'Hi', subject: 'Hello') }
+
   it_behaves_like 'a notification'
 
   describe '#deliver' do
@@ -545,6 +548,8 @@ end
 
 # Test factory
 RSpec.describe EmailNotificationFactory do
+  let(:user) { build(:user) }
+
   describe '#create_notification' do
     it 'creates EmailNotification' do
       notification = subject.create_notification(
@@ -599,7 +604,7 @@ class NotificationFactory
   }.freeze
 
   def self.for(type)
-    factory_class_name = FACTORIES[type]
+    factory_class_name = FACTORIES[type.to_sym]
     raise ArgumentError, "Unknown type: #{type}" unless factory_class_name
 
     Object.const_get(factory_class_name).new
@@ -629,7 +634,7 @@ class GoodFactory < NotificationFactory
 end
 
 class NotificationService
-  def send(user:, message:)
+  def notify(user:, message:)
     message = premium_template(message) if user.premium?
     factory = NotificationFactory.for(user.preference)
     notification = factory.create_notification(user: user, message: message)
@@ -762,7 +767,7 @@ class ParserFactory
   }.freeze
 
   def self.for(format)
-    factory_class_name = FACTORIES[format]
+    factory_class_name = FACTORIES[format.to_sym]
     raise ArgumentError, "Unknown format: #{format}" unless factory_class_name
 
     Object.const_get(factory_class_name).new
@@ -785,7 +790,7 @@ class ShippingCalculatorFactory
   }.freeze
 
   def self.for(carrier)
-    factory_class_name = FACTORIES[carrier]
+    factory_class_name = FACTORIES[carrier.to_sym]
     raise ArgumentError, "Unknown carrier: #{carrier}" unless factory_class_name
 
     Object.const_get(factory_class_name).new
@@ -808,7 +813,7 @@ class SearchEngineFactory
   }.freeze
 
   def self.for(engine)
-    factory_class_name = FACTORIES[engine]
+    factory_class_name = FACTORIES[engine.to_sym]
     raise ArgumentError, "Unknown engine: #{engine}" unless factory_class_name
 
     Object.const_get(factory_class_name).new

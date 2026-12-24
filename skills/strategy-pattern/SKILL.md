@@ -82,21 +82,23 @@ class PaymentProcessor
   end
 end
 
-# Strategies
-class StripeStrategy < PaymentStrategy
-  def charge(amount:, payment_details:)
-    # Stripe-specific logic
+# Strategies (interface: Payments::PaymentStrategy, see Implementation Guidelines)
+module Payments
+  class StripeStrategy < PaymentStrategy
+    def charge(amount:, payment_details:)
+      # Stripe-specific logic
+    end
   end
-end
 
-class PaypalStrategy < PaymentStrategy
-  def charge(amount:, payment_details:)
-    # PayPal-specific logic
+  class PaypalStrategy < PaymentStrategy
+    def charge(amount:, payment_details:)
+      # PayPal-specific logic
+    end
   end
 end
 
 # Usage
-strategy = params[:method] == 'stripe' ? StripeStrategy.new : PaypalStrategy.new
+strategy = params[:method] == 'stripe' ? Payments::StripeStrategy.new : Payments::PaypalStrategy.new
 processor = PaymentProcessor.new(strategy: strategy)
 processor.charge(amount: 100, details: payment_details)
 ```
@@ -133,7 +135,7 @@ end
 
 class PushStrategy < NotificationStrategy
   def deliver(recipient:, message:)
-    FCM.send_notification(
+    PushClient.send_notification( # your wrapper around FCM/APNs
       device_token: recipient.device_token,
       title: message[:subject],
       body: message[:body]
@@ -192,7 +194,7 @@ end
 class CsvStrategy < ExportStrategy
   def export(data:)
     CSV.generate(headers: true) do |csv|
-      csv << data.first.keys
+      csv << data.first.keys if data.any?
       data.each { |row| csv << row.values }
     end
   end
@@ -257,7 +259,7 @@ end
 # Usage (no case statement!)
 strategy = ExportStrategyRegistry.for(params[:format])
 exporter = DataExporter.new(strategy: strategy)
-result = exporter.export(data: @records)
+result = exporter.export(data: @records.map { |record| record.slice(:id, :name) }) # strategies take hashes
 
 send_data result[:content], type: result[:content_type]
 ```
@@ -347,9 +349,8 @@ sender = NotificationSender.new(strategy: strategy)
 ```
 
 **Benefits:**
-- ✅ **Open/Closed**: Add strategies via configuration, not code modification
-- ✅ **Testable**: Easy to stub STRATEGIES for testing
-- ✅ **Configuration-driven**: Can load from config/initializers
+- ✅ **Open/Closed**: Add strategies to the hash, not to the method
+- ✅ **Testable**: Replace STRATEGIES with `stub_const` in specs
 - ✅ **Type-safe**: Centralized validation of strategy types
 
 ### 3. Keep Strategies Stateless
@@ -392,8 +393,11 @@ class NotificationSender
   end
 
   def deliver(recipient:, message:)
-    result = @primary.deliver(recipient: recipient, message: message)
-    @fallback.deliver(recipient: recipient, message: message) if !result[:success] && @fallback
+    @primary.deliver(recipient: recipient, message: message)
+  rescue StandardError
+    raise unless @fallback
+
+    @fallback.deliver(recipient: recipient, message: message)
   end
 end
 ```
@@ -417,7 +421,7 @@ class PaymentProcessor
     fee = calculate_fee(amount)  # Business logic here
     total = amount + fee
     validate_amount!(total)      # Business logic here
-    @strategy.charge(amount: total, details: details)  # Strategy just executes
+    @strategy.charge(amount: total, payment_details: details)  # Strategy just executes
   end
 end
 ```
@@ -443,7 +447,9 @@ RSpec.shared_examples 'a payment strategy' do
 end
 
 # Test concrete strategy
-RSpec.describe StripeStrategy do
+RSpec.describe Payments::StripeStrategy do
+  let(:valid_details) { { token: 'tok_visa' } }
+
   it_behaves_like 'a payment strategy'
 
   describe '#charge' do
@@ -456,7 +462,7 @@ end
 
 # Test context with mock strategies
 RSpec.describe PaymentProcessor do
-  let(:strategy) { instance_double(PaymentStrategy) }
+  let(:strategy) { instance_double(Payments::PaymentStrategy) }
   subject { described_class.new(strategy: strategy) }
 
   it 'delegates to strategy' do
@@ -536,19 +542,19 @@ cost = calculator.calculate(package: package, destination: address)
 
 ```ruby
 class UsTaxStrategy < TaxStrategy
-  def calculate(amount:, state:)
+  def calculate(amount:, address:)
     # US tax logic
   end
 end
 
 class EuTaxStrategy < TaxStrategy
-  def calculate(amount:, country:)
+  def calculate(amount:, address:)
     # EU VAT logic
   end
 end
 
 class InternationalTaxStrategy < TaxStrategy
-  def calculate(amount:, country:)
+  def calculate(amount:, address:)
     # International tax logic
   end
 end

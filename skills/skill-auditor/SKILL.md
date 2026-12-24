@@ -1,7 +1,7 @@
 ---
 name: skill-auditor
 description: Audits and improves Rails skill files in a project. Use when reviewing a SKILL.md file for correctness, completeness, and best practices. Triggers on: "audit skill", "review skill", "check skill", "improve skill", "verify skill", or when asked to verify that skill code examples are correct.
-allowed-tools: Read, Write, Edit, Glob, Grep
+allowed-tools: Read, Write, Edit, Bash, Glob, Grep
 ---
 
 # Skill Auditor
@@ -113,7 +113,7 @@ errors.add(:base, result.failure)  # ✅
 - [ ] No after_save with email/notification/job
 - [ ] No after_commit with email/notification/job
 - [ ] No after_destroy with email/notification/job
-- [ ] ONLY allowed: before_validation (normalization), before_save (defaults)
+- [ ] ONLY allowed: before_validation (normalization), before_save (defaults), after_initialize (initial state)
 ```
 
 **Examples:**
@@ -153,9 +153,9 @@ spec/requests/posts_spec.rb
 ### 3.4 Turbo/Rails 7+ HTML Attributes
 
 ```
-- [ ] Uses data: { turbo_method: :delete } not method: :delete
+- [ ] link_to uses data: { turbo_method: :delete } not method: :delete (button_to ..., method: :delete is correct)
 - [ ] Uses data: { turbo_confirm: "..." } not data: { confirm: "..." }
-- [ ] Does NOT use local: true in form_with (disables Turbo)
+- [ ] Does NOT use local: true in form_with (no effect since Rails 6.1; opt out of Turbo with data: { turbo: false })
 ```
 
 **Examples:**
@@ -237,7 +237,7 @@ expect { call }.to have_enqueued_mail(UserMailer, :welcome_email)
 
 **Examples:**
 ```ruby
-# ❌ turbo_stream in partial served as HTML (stream tags silently ignored)
+# ❌ turbo_stream in partial served as HTML (Turbo runs it on every page load, e.g. duplicating rows)
 # _pagination.html.erb:
 <%= turbo_stream.append "posts", partial: "post", locals: { post: @post } %>
 
@@ -279,7 +279,7 @@ add_index :orders, :user_id, algorithm: :concurrently
 
 ```
 - [ ] Does NOT use .map { "#{k}='#{v}'" }.join.html_safe (XSS + broken for nested hashes)
-- [ ] Uses tag.attributes(html_attrs).deep_merge(...) pattern instead
+- [ ] Merges hashes with deep_merge first, then renders them with tag.attributes(merged)
 ```
 
 **Examples:**
@@ -301,10 +301,10 @@ end
 
 ```
 - [ ] Namespaced classes use module prefix (module Posts; class CreateService)
-- [ ] Service objects include Dry::Monads[:result] not custom Result structs
+- [ ] Service objects inherit from ApplicationService (includes Dry::Monads[:result]) not custom Result structs
 - [ ] Query objects use method chaining with .then { |rel| filter(rel, param) }
 - [ ] Policies use ApplicationPolicy base class
-- [ ] ViewComponents inherit from ViewComponent::Base
+- [ ] ViewComponents inherit from ApplicationComponent or ViewComponent::Base
 - [ ] Jobs inherit from ApplicationJob
 - [ ] Mailers inherit from ApplicationMailer
 - [ ] Specs use FactoryBot (create/build) not fixtures
@@ -384,7 +384,7 @@ For each CRITICAL or WARNING issue, propose the exact fix:
 **Change:**
 - Before: `result.value`
 - After:  `result.value!`
-**Reason:** dry-monads uses value! (raises if Failure), not value (returns nil)
+**Reason:** dry-monads uses value! (raises if Failure); Result has no value method (NoMethodError)
 ```
 
 Ask before applying if there are 3+ fixes. Apply one at a time for CRITICAL issues.
@@ -397,6 +397,7 @@ After editing, re-read the changed sections and confirm:
 - The fix is syntactically correct Ruby
 - The fix doesn't contradict other examples in the same skill
 - The fix aligns with the project's established patterns
+- `bin/vep-lint` reports `OK` (in this repo: frontmatter, references, links, counts, stale APIs)
 
 ---
 
@@ -414,7 +415,7 @@ Use this as a fast scan during audits:
 | `errors.merge!(result.error)` | `errors.add(:base, result.failure)` | 🔴 |
 | `after_create_commit :send_email` | explicit in controller | 🔴 |
 | `spec/controllers/` | `spec/requests/` | 🟡 |
-| `method: :delete` | `data: { turbo_method: :delete }` | 🟡 |
+| `link_to ..., method: :delete` (not `button_to`) | `data: { turbo_method: :delete }` | 🟡 |
 | `data: { confirm: }` | `data: { turbo_confirm: }` | 🟡 |
 | `local: true` in form_with | remove it | 🟡 |
 | `user.admin?` (nil possible) | `user&.admin?` | 🟡 |

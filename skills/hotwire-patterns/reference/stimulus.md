@@ -256,8 +256,12 @@ export default class extends Controller {
     }, 300)
   }
 
+  disconnect() {
+    clearTimeout(this.timeout)
+  }
+
   async performSearch() {
-    const query = this.inputTarget.value
+    const query = encodeURIComponent(this.inputTarget.value)
     const response = await fetch(`${this.urlValue}?q=${query}`)
     this.resultsTarget.innerHTML = await response.text()
   }
@@ -300,8 +304,7 @@ app/javascript/controllers/
 ## Debugging
 
 ```javascript
-// Enable debug mode
-import { Application } from "@hotwired/stimulus"
-const application = Application.start()
+// app/javascript/controllers/application.js (generated): change this line,
+// do not call Application.start() a second time
 application.debug = true  // Logs controller lifecycle
 ```

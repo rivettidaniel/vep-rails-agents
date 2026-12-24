@@ -104,7 +104,7 @@ class OrdersConsumer < ApplicationConsumer
       result = Idempotent::ExecuteService.call(
         key: message.payload["event_id"],
         ttl: 24.hours
-      ) { Orders::CreateService.call(params: message.payload) }
+      ) { Shipments::ScheduleService.call(payload: message.payload) }  # downstream work: the order already exists
 
       raise "Order consumer failure: #{result.failure}" if result.failure?  # reaches the DLQ
     end

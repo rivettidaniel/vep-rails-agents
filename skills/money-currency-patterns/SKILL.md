@@ -20,7 +20,7 @@ Floating point numbers are **never safe for money**. `0.1 + 0.2` is `0.300000000
 | Scenario | Apply This Pattern |
 |----------|--------------------|
 | Any monetary amount in a model | Yes — always cents |
-| Displaying prices to users | Yes — `humanized_money` |
+| Displaying prices to users | Yes — `humanized_money_with_symbol` |
 | Arithmetic between amounts | Yes — `Money` objects |
 | External API returns float amount | Yes — convert to cents immediately |
 | Storing currency code | Yes — alongside the cents column |
@@ -41,7 +41,7 @@ Money Pattern Implementation:
 ## Step 1: Gemfile
 
 ```ruby
-gem "money-rails", "~> 1.15"
+gem "money-rails", "~> 3.1"
 ```
 
 ## Step 2: Initializer
@@ -90,8 +90,8 @@ class Order < ApplicationRecord
   monetize :amount_cents
   monetize :tax_cents
 
-  # Optional: restrict to specific currencies
-  monetize :amount_cents, with_currency: :usd
+  # Only when the table has no amount_currency column (use it instead of the line above, never both):
+  # monetize :amount_cents, with_currency: :usd
 
   # Computed money attribute (not stored)
   def total
@@ -155,19 +155,15 @@ end
 <%# app/views/orders/show.html.erb %>
 
 <%# ✅ Formatted with currency symbol and locale %>
-<p><%= humanized_money @order.amount %></p>
-<%# → "$19.99" %>
-
-<%# With explicit options %>
 <p><%= humanized_money_with_symbol @order.amount %></p>
-<%# → "$19.99" %>
+<%# → "$19.99", and "$20" for whole amounts (pass no_cents_if_whole: false for "$20.00") %>
 
 <%# Just the number, no symbol %>
-<p><%= humanized_money @order.amount, no_cents_if_whole: true %></p>
-<%# → "$20" for whole numbers, "$19.99" otherwise %>
+<p><%= humanized_money @order.amount %></p>
+<%# → "19.99" %>
 
 <%# In a form — store as cents, display as dollars %>
-<%= f.money_field :amount, as: :money %>
+<%= f.text_field :amount, inputmode: "decimal" %>
 ```
 
 ## Step 7: Converting External API Floats
@@ -176,7 +172,7 @@ External APIs often return amounts as floats. Convert to `BigDecimal` immediatel
 
 ```ruby
 # ❌ WRONG — float arithmetic accumulates errors
-amount_in_cents = (api_response["amount"] * 100).round  # May be 1998 instead of 1999
+amount_in_cents = (api_response["amount"] * 100).to_i  # 1998 for 19.99, not 1999
 
 # ✅ CORRECT — convert float to string → BigDecimal → cents
 raw     = api_response["amount"]          # e.g. 19.99 (Float from JSON)
@@ -283,4 +279,4 @@ end
 3. **Rounding in the wrong place** — round only at display time, never during intermediate calculations
 4. **Storing currency symbol** — store ISO code (`"USD"`, `"EUR"`), not symbol (`"$"`, `"€"`)
 5. **Float from JSON without BigDecimal conversion** — always `raw.to_s.to_d` before multiplying
-6. **Comparing Money with integers** — `order.amount > 0` fails; use `order.amount > Money.new(0, "USD")` or `order.amount_cents > 0`
+6. **Comparing Money with integers** — `order.amount > 10` raises `ArgumentError` (only `0` is allowed); use `order.amount > Money.new(1000, "USD")` or `order.amount_cents > 1000`

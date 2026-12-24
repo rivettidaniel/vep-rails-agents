@@ -8,7 +8,7 @@ allowed-tools: Read, Write, Edit, Bash
 
 ## Overview
 
-Hotwire = HTML Over The Wire - Build modern web apps without writing much JavaScript.
+Hotwire = HTML Over The Wire - Build modern web apps without writing much JavaScript. Details: `reference/turbo-frames.md`, `reference/turbo-streams.md`, `reference/stimulus.md`.
 
 | Component | Purpose | Use Case |
 |-----------|---------|----------|
@@ -25,10 +25,10 @@ Hotwire = HTML Over The Wire - Build modern web apps without writing much JavaSc
 <%# app/views/posts/index.html.erb %>
 <%= turbo_frame_tag "posts" do %>
   <%= render @posts %>
-  <%= link_to "Load More", posts_path(page: 2) %>
+  <%= link_to "Next page", posts_path(page: 2) %>
 <% end %>
 
-<%# Clicking "Load More" only updates content inside this frame %>
+<%# "Next page" replaces the content of this frame. To append ("Load more"), use turbo_stream.append %>
 ```
 
 ### Turbo Streams (Real-time Updates)
@@ -82,7 +82,7 @@ Hotwire Implementation:
 | Real-time feed | Turbo Stream + ActionCable | Push updates |
 | Toggle visibility | Stimulus | No server needed |
 | Form validation | Stimulus | Client-side feedback |
-| Infinite scroll | Turbo Frame + lazy loading | Paginated content |
+| Infinite scroll / Load more | Turbo Stream (`append`) | Frames replace, they cannot append |
 | Modal dialogs | Turbo Frame | Load on demand |
 | Flash messages | Turbo Stream | Append/update |
 
@@ -160,6 +160,7 @@ end
 <%# edit.html.erb %>
 <%= turbo_frame_tag dom_id(@post) do %>
   <%= form_with model: @post do |f| %>
+    <%= f.label :title %>
     <%= f.text_field :title %>
     <%= f.submit "Save" %>
     <%= link_to "Cancel", @post %>
@@ -172,7 +173,8 @@ end
 ```ruby
 # app/controllers/application_controller.rb
 class ApplicationController < ActionController::Base
-  after_action :flash_to_turbo_stream, if: -> { request.format.turbo_stream? }
+  # Skip redirects: they need the flash to survive until the next request
+  after_action :flash_to_turbo_stream, if: -> { request.format.turbo_stream? && !response.redirect? }
 
   private
 

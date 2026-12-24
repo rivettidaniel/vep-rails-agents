@@ -134,7 +134,7 @@ Use this as the skeleton — adapt based on the skill's domain:
   - dry-monads: `Success()` / `Failure()` / `result.value!` / `result.failure`
   - No callback side effects (`after_create_commit :send_email` → in controller)
   - Specs in `spec/requests/` not `spec/controllers/`
-  - Turbo: `data: { turbo_method: :delete }` not `method: :delete`
+  - Turbo: `link_to` with `data: { turbo_method: :delete }` not `method: :delete` (`button_to` keeps `method: :delete`)
   - Nil-guard: `user&.admin?` when user can be nil
 - **Under 500 lines:** If approaching the limit, move reference material to `references/` and link to it clearly
 
@@ -154,10 +154,10 @@ Good test cases are specific, not generic:
 
 **Strong:** `"I need a service to handle subscription upgrades — it touches the User, Subscription, and BillingHistory models, calls Stripe, and sends a confirmation email. Should I use a service object?"`
 
-Save them here so they can be rerun after iterations:
+Save them outside the repo so they can be rerun after iterations. Every directory in `skills/` counts as a skill for `bin/vep-lint` and `install.sh`:
 
 ```
-skills/[skill-name]-workspace/
+/tmp/[skill-name]-workspace/
 └── test-cases.md
 ```
 
@@ -234,12 +234,12 @@ Add to the correct category under `## Skills Library`:
 ```
 
 ### 2. Reference it from at least one agent
-Add a row to the `## Related Skills` table of every agent that should use it. A skill that no agent references is reported as an orphan.
+Add a row to the `## Related Skills` table of every agent that should use it, plus an "Invoke" step in its Workflow. Add it to the `skills:` frontmatter only if the agent needs it in almost every task: agents preload 2 or 3 skills and load the rest with the Skill tool. A skill that no agent references is reported as an orphan.
 
 ### 3. Update the skill totals
 The total is quoted in `CLAUDE.md`, `README.md`, `CURSOR_SETUP.md`, `INSTALLATION_GUIDE.md`, `CLAUDE_CODE_PROJECT_GUIDE.md` and `assets/banner.svg`. Do not hunt for them by hand: the next step lists each line.
 
-### 4. Update vep-feature.md and vep-wave.md (if the skill maps to an agent)
+### 4. Update vep-feature.md, vep-wave.md and planning/PHASE_PLAN.md (if the skill maps to an agent)
 Add a row to the Agent-to-Skill Reference Table if the skill pairs with an existing agent:
 ```markdown
 | `agent_name` | `skill-name` | Wave N |

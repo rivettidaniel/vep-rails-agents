@@ -90,6 +90,10 @@ class UserSearchBuilder
     self
   end
 
+  def active
+    with_status(:active)
+  end
+
   def with_role(role)
     return self if role.blank?
     @relation = @relation.where(role: role)
@@ -98,7 +102,7 @@ class UserSearchBuilder
 
   def with_email(email)
     return self if email.blank?
-    @relation = @relation.where('email ILIKE ?', "%#{email}%")
+    @relation = @relation.where('email ILIKE ?', "%#{User.sanitize_sql_like(email)}%")
     self
   end
 
@@ -181,8 +185,24 @@ class UserBuilder
     self
   end
 
+  def with_role(role)
+    @attributes[:role] = role
+    self
+  end
+
+  def active
+    @attributes[:status] = :active
+    self
+  end
+
+  def verified
+    @attributes[:verified] = true
+    self
+  end
+
+  # FactoryBot.build: a bare create would call this builder's own #create
   def premium
-    @associations[:subscription] = create(:subscription, plan: :premium)
+    @associations[:subscription] = FactoryBot.build(:subscription, plan: :premium)
     self
   end
 
@@ -200,7 +220,7 @@ class UserBuilder
   def create
     user = build
     user.save!
-    create_list(:post, @posts_count, user: user) if @posts_count
+    FactoryBot.create_list(:post, @posts_count, user: user) if @posts_count
     user
   end
 end
@@ -309,7 +329,7 @@ end
 ```ruby
 def build
   validate!
-  EmailCampaign.create!(@config)
+  EmailCampaign.new(@config)
 end
 
 private
@@ -444,7 +464,7 @@ admin = UserBuilderDirector.build_admin(email: 'admin@test.com')
 # ❌ Bad
 builder = UserBuilder.new.with_email('test@example.com')
 user1 = builder.build
-builder.with_role(:admin)  # Modifies previous build!
+builder.with_role(:admin)  # Builder keeps its state: affects every later build
 user2 = builder.build  # Now has admin role!
 
 # ✅ Good
@@ -482,7 +502,7 @@ end
 # ✅ Good
 def build
   validate!
-  EmailCampaign.create!(@config)
+  EmailCampaign.new(@config)
 end
 ```
 

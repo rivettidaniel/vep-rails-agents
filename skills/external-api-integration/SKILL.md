@@ -73,7 +73,7 @@ module CalCom
     end
 
     def auth_header
-      { "Authorization" => "Bearer #{Settings.cal_com.client_secret}" }
+      { "Authorization" => "Bearer #{Rails.application.credentials.dig(:cal_com, :client_secret)}" }
     end
 
     def prepare_body(body)
@@ -94,18 +94,26 @@ end
 HTTParty can return different object types depending on the request. Normalize early.
 
 ```ruby
-# Safe parsed response — never raises
-def safe_parse(response)
-  return response if response.is_a?(Hash)
-  response.respond_to?(:parsed_response) ? response.parsed_response : {}
-rescue StandardError
-  {}
-end
+# app/services/cal_com/response_parsing.rb
+# Include it in every service that reads a gateway response. extract_error_message (Layer 3) goes here too.
+module CalCom
+  module ResponseParsing
+    private
 
-# Successful response check
-def api_success?(response)
-  parsed = safe_parse(response)
-  response.respond_to?(:success?) ? response.success? : parsed["success?"] == true
+    # Always a Hash — never raises
+    def safe_parse(response)
+      parsed = response.respond_to?(:parsed_response) ? response.parsed_response : response
+      parsed.is_a?(Hash) ? parsed : {}
+    rescue StandardError
+      {}
+    end
+
+    # Successful response check
+    def api_success?(response)
+      parsed = safe_parse(response)
+      response.respond_to?(:success?) ? response.success? : parsed["success?"] == true
+    end
+  end
 end
 ```
 
@@ -123,11 +131,11 @@ External APIs nest error messages inconsistently. Use a fallback chain:
 def extract_error_message(response)
   parsed = safe_parse(response)
 
-  parsed.dig("error", "message")           ||
-    parsed.dig("error", "details", "message") ||
-    parsed["error"]                          ||
-    parsed["message"]                        ||
-    "Unknown error from external service"
+  error  = parsed["error"]
+  return error if error.is_a?(String)  # dig on a String raises TypeError
+
+  nested = error.is_a?(Hash) ? error["message"] || error.dig("details", "message") : nil
+  nested || parsed["message"] || "Unknown error from external service"
 end
 
 # Usage in service
@@ -145,6 +153,8 @@ OAuth tokens expire. Manage refresh transparently before every API call that nee
 module CalCom
   module Auth
     class TokenManagerService
+      include CalCom::ResponseParsing
+
       EXPIRY_BUFFER_SECONDS = 120  # refresh 2 min before expiry
 
       def initialize(account:, refresher: CalCom::Auth::RefreshTokensService.new)
@@ -214,6 +224,11 @@ When you write to both an external API and your DB, do the external call first. 
 module CalCom
   class CreateManagedUserService < ApplicationService
     include Dry::Monads[:result, :do]
+    include CalCom::ResponseParsing
+
+    def initialize(client: CalCom::ApiClient.new)
+      @client = client
+    end
 
     def call(user)
       # Step 1: External write first (can be compensated)
@@ -221,15 +236,19 @@ module CalCom
       external_id  = api_response.dig("data", "id")
 
       # Step 2: DB transaction (if it fails, compensate the external write)
-      ActiveRecord::Base.transaction do
-        account = yield persist_account(user, external_id, api_response)
-        yield create_schedule_entries(account)
-        yield create_event_type(account)
-        Success(account)
+      begin
+        ActiveRecord::Base.transaction do
+          account = yield persist_account(user, external_id, api_response)
+          yield create_schedule_entries(account)
+          yield create_event_type(account)
+          Success(account)
+        end
       rescue StandardError => e
         Rails.logger.error("[CalCom] DB failed after API write, cleaning up #{external_id}: #{e.message}")
         CalCom::ManagedUsers::DeleteService.new(client: @client).call(external_id)
-        raise ActiveRecord::Rollback
+        raise if e.is_a?(Dry::Monads::Do::Halt)  # a step returned Failure: let do-notation return it
+
+        Failure([:persistence_failed, e.message])
       end
     end
 
@@ -266,6 +285,9 @@ Map external API HTTP status codes to your domain errors at the service boundary
 
 ```ruby
 def handle_api_response(response)
+  # The gateway returns a plain Hash when the request itself failed (timeout, connection)
+  return Failure([:external_service, extract_error_message(response)]) if response.is_a?(Hash)
+
   case response.code
   when 200, 201 then Success(safe_parse(response)["data"])
   when 401      then Failure([:unauthorized,   "API credentials invalid or expired"])
@@ -286,8 +308,14 @@ end
 class ChargeCardService < ApplicationService
   include Dry::Monads[:result, :try]
 
-  def call(token:, amount_cents:)
-    Try(Stripe::CardError) { stripe_client.charges.create(source: token, amount: amount_cents) }
+  def initialize(token:, amount_cents:, currency: "usd")
+    @token        = token
+    @amount_cents = amount_cents
+    @currency     = currency
+  end
+
+  def call
+    Try(Stripe::CardError) { Stripe::Charge.create(source: @token, amount: @amount_cents, currency: @currency) }
       .to_result
       .or { |e| Failure([:card_declined, e.message]) }
   end
@@ -320,7 +348,7 @@ module CalCom
 
       def try_schedule(user, index)
         delay = (index * DELAY_INCREMENT) + INITIAL_DELAY
-        CalCom::SyncManagedUserWorker.perform_in(delay.minutes, user.id)
+        CalCom::SyncManagedUserJob.set(wait: delay.minutes).perform_later(user.id)
         [true, nil]
       rescue StandardError => e
         [false, "Failed to schedule user #{user.id}: #{e.message}"]
@@ -376,14 +404,16 @@ end
 # Service — inject client double
 RSpec.describe CalCom::CreateManagedUserService do
   let(:client) { instance_double(CalCom::ApiClient) }
+  let(:user)   { create(:user) }
+  let(:api_success_response) do
+    double(success?: true, code: 201, parsed_response: { "status" => "success", "data" => { "id" => "ext_1" } })
+  end
 
   subject(:service) { described_class.new(client:) }
 
   context "when API succeeds and DB transaction succeeds" do
     before do
-      allow(client).to receive(:post).and_return(
-        double(code: 201, parsed_response: { "status" => "success", "data" => { "id" => "ext_1" } })
-      )
+      allow(client).to receive(:post).and_return(api_success_response)
     end
 
     it "returns Success with the account" do

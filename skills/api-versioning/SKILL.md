@@ -62,13 +62,8 @@ app/controllers/
 ```ruby
 # app/controllers/api/base_controller.rb
 module Api
-  class BaseController < ApplicationController
-    # Skip CSRF for API requests
-    skip_before_action :verify_authenticity_token
-
-    # Respond with JSON by default
-    respond_to :json
-
+  # ActionController::API: no CSRF check, no browser login redirect
+  class BaseController < ActionController::API
     # Handle common errors
     rescue_from ActiveRecord::RecordNotFound, with: :not_found
     rescue_from ActiveRecord::RecordInvalid, with: :unprocessable_entity
@@ -116,23 +111,23 @@ module Api
       def index
         @users = User.paginate(page: params[:page], per_page: 25)
         render json: {
-          data: @users,
+          data: UserSerializer.render_as_hash(@users, view: :summary),
           meta: pagination_meta(@users)
         }
       end
 
       def show
-        render json: { data: @user }
+        render json: { data: UserSerializer.render_as_hash(@user, view: :detail) }
       end
 
       def create
         @user = User.create!(user_params)
-        render json: { data: @user }, status: :created
+        render json: { data: UserSerializer.render_as_hash(@user, view: :detail) }, status: :created
       end
 
       def update
         @user.update!(user_params)
-        render json: { data: @user }
+        render json: { data: UserSerializer.render_as_hash(@user, view: :detail) }
       end
 
       def destroy
@@ -170,12 +165,9 @@ end
 {
   "data": {
     "id": 1,
-    "type": "user",
-    "attributes": {
-      "name": "John Doe",
-      "email": "john@example.com",
-      "created_at": "2024-01-15T10:30:00Z"
-    }
+    "name": "John Doe",
+    "email": "john@example.com",
+    "created_at": "2024-01-15T10:30:00Z"
   }
 }
 ```
@@ -185,8 +177,8 @@ end
 ```json
 {
   "data": [
-    { "id": 1, "type": "user", "attributes": { ... } },
-    { "id": 2, "type": "user", "attributes": { ... } }
+    { "id": 1, "name": "John Doe", ... },
+    { "id": 2, "name": "Jane Roe", ... }
   ],
   "meta": {
     "current_page": 1,
@@ -296,14 +288,14 @@ end
 ```ruby
 # app/controllers/api/base_controller.rb
 module Api
-  class BaseController < ApplicationController
+  class BaseController < ActionController::API
     before_action :authenticate_api_user!
 
     private
 
     def authenticate_api_user!
       token = request.headers['Authorization']&.split(' ')&.last
-      @current_api_user = User.find_by(api_token: token)
+      @current_api_user = User.find_by(api_token: token) if token.present?  # nil would match any user without a token
 
       render json: { error: 'Unauthorized' }, status: :unauthorized unless @current_api_user
     end
@@ -325,7 +317,7 @@ def authenticate_api_user!
 
   payload = JWT.decode(token, Rails.application.secret_key_base).first
   @current_api_user = User.find(payload['user_id'])
-rescue JWT::DecodeError
+rescue JWT::DecodeError, ActiveRecord::RecordNotFound
   unauthorized
 end
 

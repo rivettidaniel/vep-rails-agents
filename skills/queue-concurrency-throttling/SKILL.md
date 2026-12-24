@@ -18,10 +18,10 @@ Most external APIs publish a burst concurrency limit. The goal is to ensure that
 Solid Queue controls this via **per-queue thread limits**: each queue gets its own worker pool, so capping threads on a dedicated queue caps the concurrency of all jobs that use it.
 
 ```
-config/solid_queue.yml
+config/queue.yml
   partner_sync queue → threads: 30
        ↓
-  Max 30 SyncUserJob running simultaneously across all processes
+  Max 30 SyncUserJob running simultaneously per worker process
        ↓
   External API burst limit is never reached
 ```
@@ -40,7 +40,7 @@ config/solid_queue.yml
 Create a dedicated queue for each external API you need to throttle:
 
 ```yaml
-# config/solid_queue.yml
+# config/queue.yml
 default: &default
   dispatchers:
     - polling_interval: 1
@@ -49,12 +49,13 @@ default: &default
     - queues: [critical, default]
       threads: 5
       processes: 2
-    - queues: [low]
+    # A queue that no worker lists is never processed
+    - queues: [low, mailers, webhooks, outbox, maintenance, read_models]
       threads: 2
       processes: 1
     # Dedicated queue — capped at 30 concurrent workers
     - queues: [partner_sync]
-      threads: 30
+      threads: 30    # needs a database pool of at least 32 (threads + 2)
       processes: 1   # ⚠️ keep processes: 1 on throttled queues (see anti-patterns)
 
 development:
@@ -64,14 +65,14 @@ production:
   <<: *default
 ```
 
-**Key principle:** `threads: 30` means a maximum of 30 job instances run at the same time on that queue — regardless of how many Solid Queue processes are running.
+**Key principle:** the real cap is `threads` × `processes` × machines running `bin/jobs`. `threads: 30` means 30 only with one process on one machine. For a cap that holds across every worker, also declare `limits_concurrency to: 30, key: "partner_api", group: "PartnerApi", duration: 5.minutes` in each job that calls the API.
 
 ## Job Configuration
 
 ```ruby
 # app/jobs/partners/sync_user_job.rb
 class Partners::SyncUserJob < ApplicationJob
-  # 1. Dedicated queue — threads capped in solid_queue.yml
+  # 1. Dedicated queue — threads capped in config/queue.yml
   queue_as :partner_sync
 
   # 2. Retry on rate limit with increasing backoff
@@ -116,15 +117,15 @@ end
 The concurrency limit alone is not sufficient. Even with 30 concurrent workers, if each makes a call in under 10ms you can still generate thousands of req/s. The second layer catches any 429 that leaks through:
 
 ```
-Layer 1: Queue concurrency limit (solid_queue.yml threads: 30)
+Layer 1: Queue concurrency limit (config/queue.yml threads: 30)
   → Prevents most rate limit hits under normal load
 
 Layer 2: retry_on RateLimitExceeded + polynomially_longer
   → Handles 429s from other callers or sudden API tightening
-  → Backs off: ~3s → ~10s → ~30s → ~90s → ...
+  → Backs off: ~3s → ~18s → ~83s → ~258s → ... (plus jitter)
 
-Layer 3: discard_on after max attempts
-  → Logs permanently failed jobs for investigation
+Layer 3: failed execution after max attempts
+  → retry_on re-raises, Solid Queue keeps the job in solid_queue_failed_executions
 ```
 
 ## Custom Error Classes
@@ -167,7 +168,7 @@ end
 ```
 
 ```yaml
-# config/solid_queue.yml — one worker pool for all three
+# config/queue.yml — one worker pool for all three
 workers:
   - queues: [partner_sync]
     threads: 30   # ≤ 30 total across SyncUser + CancelSubscription + UpdatePlan
@@ -198,11 +199,11 @@ end
 
 | Sidekiq | Solid Queue |
 |---------|-------------|
-| `include Sidekiq::Throttled::Worker` | Queue concurrency in `solid_queue.yml` |
+| `include Sidekiq::Throttled::Worker` | Queue concurrency in `config/queue.yml` |
 | `sidekiq_throttle concurrency: { limit: 30 }` | `threads: 30` on dedicated queue |
 | `sidekiq_options queue: :partner_sync` | `queue_as :partner_sync` |
 | `sidekiq_options retry: 10` | `retry_on Error, attempts: 10` |
-| `sidekiq_retries_exhausted` | `discard_on` + optional `after_discard` callback |
+| `sidekiq_retries_exhausted` | Block passed to `retry_on` (runs when attempts are exhausted), or `after_discard` |
 
 ## Testing
 
@@ -221,12 +222,9 @@ RSpec.describe Partners::SyncUserJob, type: :job do
     expect(described_class.new.queue_name).to eq("partner_sync")
   end
 
-  it "retries on RateLimitExceeded" do
-    expect(described_class).to have_retry_on(Partners::Errors::RateLimitExceeded)
-  end
-
   it "discards on PermanentError" do
-    expect(described_class).to have_discard_on(Partners::Errors::PermanentError)
+    allow(service).to receive(:call).and_raise(Partners::Errors::PermanentError)
+    expect { perform }.not_to have_enqueued_job(described_class)
   end
 
   context "when service returns :rate_limit failure" do
@@ -235,8 +233,8 @@ RSpec.describe Partners::SyncUserJob, type: :job do
         .and_return(Dry::Monads::Failure(:rate_limit))
     end
 
-    it "raises RateLimitExceeded to trigger retry" do
-      expect { perform }.to raise_error(Partners::Errors::RateLimitExceeded)
+    it "re-enqueues itself with backoff" do
+      expect { perform }.to have_enqueued_job(described_class).with(external_id, partner_id)
     end
   end
 

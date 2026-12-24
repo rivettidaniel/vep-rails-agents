@@ -35,7 +35,7 @@ RSpec.describe "[Resources]", type: :request do
   let(:user) { create(:user) }
   let(:other_user) { create(:user) }
 
-  before { sign_in user, scope: :user }
+  before { sign_in user }
 
   describe "GET /[resources]" do
     let!(:resource) { create(:[resource], account: user.account) }
@@ -202,8 +202,9 @@ def create
       format.html { redirect_to resources_path, notice: "Created" }
       format.turbo_stream do
         flash.now[:notice] = "Created"
-        @resources = policy_scope(Resource).order(created_at: :desc)
-                                           .paginate(page: params[:page], per_page: 25)
+        @page = policy_scope(Resource).order(created_at: :desc)
+                                      .paginate(page: params[:page], per_page: 25)
+        @resources = @page.map { |r| ResourcePresenter.new(r) }  # same ivars as #index
         render turbo_stream: [
           turbo_stream.replace("resources-list", partial: "resources/list"),
           turbo_stream.update("modal", "")

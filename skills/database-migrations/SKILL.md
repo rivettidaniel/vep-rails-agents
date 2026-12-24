@@ -70,11 +70,27 @@ class AddPriorityToTasks < ActiveRecord::Migration[8.0]
   end
 end
 
-# Step 2: Add NOT NULL constraint after backfill
-# db/migrate/20240115000002_add_not_null_to_tasks_priority.rb
-class AddNotNullToTasksPriority < ActiveRecord::Migration[8.0]
+# Step 2: After the backfill, add an unvalidated check. change_column_null alone would scan
+# the whole table under an exclusive lock
+# db/migrate/20240115000002_add_priority_check_to_tasks.rb
+class AddPriorityCheckToTasks < ActiveRecord::Migration[8.0]
   def change
+    add_check_constraint :tasks, "priority IS NOT NULL", name: "tasks_priority_null", validate: false
+  end
+end
+
+# Step 3: Validate without blocking writes. PostgreSQL 12+ then skips the scan for SET NOT NULL
+# db/migrate/20240115000003_add_not_null_to_tasks_priority.rb
+class AddNotNullToTasksPriority < ActiveRecord::Migration[8.0]
+  def up
+    validate_check_constraint :tasks, name: "tasks_priority_null"
     change_column_null :tasks, :priority, false
+    remove_check_constraint :tasks, name: "tasks_priority_null"
+  end
+
+  def down
+    add_check_constraint :tasks, "priority IS NOT NULL", name: "tasks_priority_null", validate: false
+    change_column_null :tasks, :priority, true
   end
 end
 ```
@@ -87,7 +103,9 @@ class AddIndexToEventsStatus < ActiveRecord::Migration[8.0]
   disable_ddl_transaction!
 
   def change
-    add_index :events, :status, algorithm: :concurrently, if_not_exists: true
+    # No if_not_exists: a failed concurrent build leaves an INVALID index, and the rerun would
+    # skip it and pass. Drop that index, then run the migration again
+    add_index :events, :status, algorithm: :concurrently
   end
 end
 ```
@@ -98,6 +116,9 @@ end
 # db/migrate/20240115000001_add_account_to_events.rb
 class AddAccountToEvents < ActiveRecord::Migration[8.0]
   def change
+    # New or empty table only. With existing rows it raises NotNullViolation. There, in separate
+    # migrations: add the column nullable, index it concurrently, backfill, add the foreign key with
+    # `validate: false`, run validate_foreign_key, then set NOT NULL as in Pattern 2
     add_reference :events, :account, null: false, foreign_key: true, index: true
   end
 end
@@ -115,10 +136,10 @@ class AddTitleToEvents < ActiveRecord::Migration[8.0]
   end
 end
 
-# Step 2: Backfill + update code to use new column (deploy)
-# Keep old column readable during transition
+# Step 2: Deploy code that writes BOTH columns, then backfill old rows, then deploy code that
+# reads the new column. Backfilling before the dual write loses rows saved in between
 
-# Step 3: Remove old column once code no longer references it (deploy)
+# Step 3: Deploy `self.ignored_columns += ["name"]` in the model, then remove the old column
 class RemoveNameFromEvents < ActiveRecord::Migration[8.0]
   def change
     safety_assured { remove_column :events, :name, :string }
@@ -130,13 +151,13 @@ end
 
 ### Pattern 6: Remove Column (Safe)
 
-First, remove references in code, then migrate:
+First, deploy the model without references to the column and with `self.ignored_columns += ["legacy_field"]` (running processes cache the column list and would still insert it), then migrate:
 
 ```ruby
 # db/migrate/20240115000001_remove_legacy_field_from_events.rb
 class RemoveLegacyFieldFromEvents < ActiveRecord::Migration[8.0]
   def change
-    # safety_assured tells strong_migrations this is intentional
+    # safety_assured tells strong_migrations this is intentional (drop it if the gem is not installed)
     safety_assured { remove_column :events, :legacy_field, :string }
   end
 end
@@ -151,7 +172,8 @@ class AddStatusEnumToOrders < ActiveRecord::Migration[8.0]
 
   def change
     # Use integer for Rails enum
-    add_column :orders, :status, :integer, default: 0, null: false
+    # No transaction here: if_not_exists lets a rerun pass if the index build failed
+    add_column :orders, :status, :integer, default: 0, null: false, if_not_exists: true
 
     # Concurrent index — safe for large tables
     add_index :orders, :status, algorithm: :concurrently
@@ -189,7 +211,7 @@ class AddBudgetDecimalToEvents < ActiveRecord::Migration[8.0]
   end
 end
 
-# Step 2: Backfill data (in a rake task or separate migration)
+# Step 2: Backfill data (in db/data/ with the data_migrate gem, see the `data-migrations` skill)
 class BackfillEventsBudget < ActiveRecord::Migration[8.0]
   disable_ddl_transaction!
 
@@ -205,8 +227,8 @@ end
 # Step 3: Remove old column (after code updated)
 class RemoveOldBudgetFromEvents < ActiveRecord::Migration[8.0]
   def change
+    # Keep the new name: rename_column would break the running code (see Pattern 5)
     safety_assured { remove_column :events, :budget, :integer }
-    rename_column :events, :budget_decimal, :budget
   end
 end
 ```
@@ -214,6 +236,8 @@ end
 ## Data Migrations
 
 ### Safe Backfill Pattern
+
+Goes in `db/data/` (data_migrate gem, see the `data-migrations` skill), never in `db/migrate/`:
 
 ```ruby
 class BackfillEventStatus < ActiveRecord::Migration[8.0]
@@ -306,7 +330,8 @@ class AddForeignKeys < ActiveRecord::Migration[8.0]
     # With automatic index
     add_reference :events, :venue, foreign_key: true
 
-    # To existing column
+    # To existing column. On live tables pass `validate: false`, then run validate_foreign_key in a
+    # later migration: validating here blocks writes on both tables during the scan
     add_foreign_key :events, :accounts
 
     # With specific column name
@@ -391,7 +416,8 @@ end
 ```ruby
 class ChangeEventsStructure < ActiveRecord::Migration[8.0]
   def up
-    # Complex change
+    # This scans the table under an exclusive lock. On a large table add NOT VALID here and run
+    # VALIDATE CONSTRAINT in a later migration
     execute <<-SQL
       ALTER TABLE events ADD CONSTRAINT check_positive_budget
       CHECK (budget_cents >= 0)

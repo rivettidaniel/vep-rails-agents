@@ -55,15 +55,15 @@ class PayOrder < RailsEventStore::Event; end
 
 # ✅ CORRECT — facts that happened
 module Orders
-  class OrderCreated < RailsEventStore::Event
+  class OrderCreated < RubyEventStore::Event
     # data: { order_id:, user_id:, amount:, items: [] }
   end
 
-  class OrderPaid < RailsEventStore::Event
+  class OrderPaid < RubyEventStore::Event
     # data: { order_id:, payment_method:, paid_at: }
   end
 
-  class OrderCancelled < RailsEventStore::Event
+  class OrderCancelled < RubyEventStore::Event
     # data: { order_id:, reason:, cancelled_at: }
   end
 end
