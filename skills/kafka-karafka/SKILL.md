@@ -246,23 +246,27 @@ end
 When delivery must be guaranteed, use the Outbox pattern — never produce directly from a service:
 
 ```ruby
-# app/services/orders/publish_create_service.rb
+# app/services/orders/create_service.rb
 module Orders
-  class PublishCreateService < ApplicationService
+  class CreateService < ApplicationService
     def initialize(params:)
       @params = params
     end
 
     def call
-      # Write event to outbox — the relay job publishes to Kafka asynchronously
-      OutboxMessage.append!(
-        event_type:     "order_created",
-        aggregate_type: "Order",
-        aggregate_id:   SecureRandom.uuid,  # Optimistic ID before DB write
-        payload:        params.to_h
-      )
-      Success(:accepted)
-    rescue StandardError => e
+      # Both rows are saved or neither — the relay job publishes to Kafka asynchronously
+      order = ActiveRecord::Base.transaction do
+        Order.create!(params).tap do |record|
+          OutboxMessage.append!(
+            event_type:     "order_created",
+            aggregate_type: "Order",
+            aggregate_id:   record.id,
+            payload:        record.as_json
+          )
+        end
+      end
+      Success(order)
+    rescue ActiveRecord::RecordInvalid => e
       Failure(e.message)
     end
 
