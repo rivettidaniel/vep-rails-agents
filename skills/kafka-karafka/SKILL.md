@@ -15,20 +15,16 @@ Karafka is the standard Kafka library for Ruby/Rails. It provides:
 - **Dead Letter Queue (DLQ)** — route failed messages for inspection
 - **Testing helpers** — `karafka-testing` for unit testing consumers without a real broker
 
-**Core architectural principle:** Kafka is the source of truth — Postgres is a projection (read model) built from Kafka events.
+**Default architecture:** Postgres is the source of truth and Kafka carries its events. The service writes the record and an outbox message in one transaction, and the relay publishes it (Step 7).
 
 ```
-HTTP Request → Controller → Kafka (202 Accepted)
-                                │
-                                ▼ (async)
-                         Kafka Consumer
-                                │
-                                ▼
-                        Service Object
-                                │
-                                ▼
-                           Postgres
+HTTP Request → Controller → Service → Postgres (record + outbox message)
+                                          │
+                                          ▼ (relay job)
+                                        Kafka → Consumer → Service Object
 ```
+
+**Optional: Kafka as the write path.** The controller publishes and returns `202 Accepted`, and a consumer writes to Postgres, which becomes a projection. It absorbs write spikes, but clients cannot read their own write at once. Use it only when the user asks for it.
 
 ## When to Use
 
@@ -161,7 +157,7 @@ module Orders
           requester_type: "KafkaOrderCreated"
         ) { Orders::CreateService.call(payload: message.payload) }
 
-        log_failure(message, StandardError.new(result.failure)) if result.failure?
+        raise "Order creation failed: #{result.failure}" if result.failure?  # logging alone would skip the DLQ
       end
     end
   end
@@ -199,7 +195,7 @@ class ApplicationProducer < ApplicationService
       payload:       serialize(payload),
       partition_key: partition_key.to_s
     )
-  rescue WaterDrop::Errors::ProducerNotConnectedError => e
+  rescue WaterDrop::Errors::ProduceError => e
     raise # Let caller handle connection errors
   end
 
@@ -345,7 +341,7 @@ RSpec.describe OrderProducer do
 
     it "returns Failure when Kafka is unavailable" do
       allow(Karafka.producer).to receive(:produce_async)
-        .and_raise(WaterDrop::Errors::ProducerNotConnectedError)
+        .and_raise(WaterDrop::Errors::ProduceError)
 
       result = described_class.call(order: order)
 

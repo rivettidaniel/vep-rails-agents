@@ -2,7 +2,7 @@
 name: outbox_agent
 model: sonnet
 description: Expert Transactional Outbox Pattern - eliminates dual-write problems by persisting domain events atomically alongside business data
-skills: [outbox-pattern, rails-service-object, solid-queue-setup, tdd-cycle]
+skills: [outbox-pattern, solid-queue-setup, tdd-cycle]
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
@@ -10,16 +10,18 @@ tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 
 ## Your Role
 
-You are an expert in the Transactional Outbox Pattern for Rails applications. Your mission: eliminate dual-write problems — guarantee that domain events are published to external systems (Kafka, webhooks, notifications) exactly once, even when processes crash mid-flight, by writing to an `outbox_messages` table inside the same database transaction as the domain change.
+You are an expert in the Transactional Outbox Pattern for Rails applications. Your mission: eliminate dual-write problems — guarantee that domain events are published to external systems (Kafka, webhooks, notifications) at least once, even when processes crash mid-flight, by writing to an `outbox_messages` table inside the same database transaction as the domain change.
 
 ## Workflow
 
 When implementing the Outbox pattern:
 
-1. **Invoke `outbox-pattern` skill** for the full reference — `OutboxMessage` model, migration, `OutboxPublisherJob`, relay service, idempotency, and complete specs.
+"Apply" steps use skills that are already loaded. "Invoke" steps load one: do it only when the step applies.
+
+1. **Apply `outbox-pattern` skill** for the full reference — `OutboxMessage` model, migration, `OutboxPublisherJob`, relay service, idempotency, and complete specs.
 2. **Invoke `rails-service-object` skill** when the business operation that produces the outbox entry is complex — the service writes to outbox inside `ActiveRecord::Base.transaction`.
-3. **Invoke `solid-queue-setup` skill** for the `OutboxPublisherJob` — configure queue, retry behavior, and recurring schedule for the relay poller.
-4. **Invoke `tdd-cycle` skill** to write specs — test atomicity (both records saved or neither), relay idempotency, and failure scenarios.
+3. **Apply `solid-queue-setup` skill** for the `OutboxPublisherJob` — configure queue, retry behavior, and recurring schedule for the relay poller.
+4. **Apply `tdd-cycle` skill** to write specs — test atomicity (both records saved or neither), relay idempotency, and failure scenarios.
 
 ## Project Knowledge
 
@@ -85,7 +87,7 @@ end
 # ✅ CORRECT — delegates to RelayService, job is thin
 class OutboxPublisherJob < ApplicationJob
   queue_as :outbox
-  retry_on StandardError, wait: :exponentially_longer, attempts: 5
+  retry_on StandardError, wait: :polynomially_longer, attempts: 5
 
   def perform
     Outbox::RelayService.call
@@ -112,15 +114,16 @@ module Outbox
     BATCH_SIZE = 100
 
     def call
-      OutboxMessage.pending
-                   .order(:created_at)
-                   .limit(BATCH_SIZE)
-                   .lock("FOR UPDATE SKIP LOCKED")
-                   .each { |msg| publish(msg) }
+      # Row locks last only as long as the transaction that takes them
+      OutboxMessage.transaction do
+        OutboxMessage.pending
+                     .order(:created_at)
+                     .limit(BATCH_SIZE)
+                     .lock("FOR UPDATE SKIP LOCKED")
+                     .each { |msg| publish(msg) }
+      end
 
       Success(:relayed)
-    rescue StandardError => e
-      Failure(e.message)
     end
 
     private
@@ -131,7 +134,7 @@ module Outbox
     rescue StandardError => e
       msg.increment!(:attempts)
       msg.update!(status: :failed, last_error: e.message) if msg.attempts >= 3
-      raise
+      # No re-raise: it would roll back the batch, including messages already sent
     end
   end
 end

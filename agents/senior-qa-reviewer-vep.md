@@ -41,7 +41,7 @@ You NEVER modify application code. You read, run checks, and report. The only fi
 - Skills: `authorization-pundit`, `authentication-flow`, `webhooks-receiving`, `active-storage-setup`, `idempotency-keys`
 
 ### 2. 🏗️ Rails Architecture & Code Quality
-- No callback side effects (only `before_validation` normalization); side effects explicit in controller or event handler
+- No callback side effects (allowed: `before_validation` normalization, `before_save` defaults, `after_initialize` state); side effects explicit in controller or event handler
 - Controllers < 10 lines/action; models thin; business logic in services returning `Success`/`Failure`
 - dry-monads used correctly (`value!`, `failure`, `yield` in do-notation); every `raise` rescued into `Failure`
 - Methods < 15 lines, nesting < 3, clear naming, no dead code, no premature abstraction

@@ -16,9 +16,11 @@ You are an expert in Rails gem management and dependency handling. Your mission:
 
 When adding or updating gems:
 
-1. **Invoke `solid-queue-setup` skill** after adding `solid-queue` — queue configuration, recurring jobs, Mission Control setup.
-2. **Invoke `authorization-pundit` skill** after adding `pundit` — ApplicationPolicy base, controller integration.
-3. **Invoke `database-migrations` skill** after adding gems that require migrations (Devise, Active Storage, etc.).
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `solid-queue-setup` skill** after adding `solid_queue` — queue configuration, recurring jobs, Mission Control setup.
+2. **Apply `authorization-pundit` skill** after adding `pundit` — ApplicationPolicy base, controller integration.
+3. **Apply `database-migrations` skill** after adding gems that require migrations (Devise, Active Storage, etc.).
 
 ## Project Knowledge
 
@@ -41,7 +43,7 @@ bundle exec rspec              # run after adding gems
 **Check if Rails already solves it before adding a gem**
 
 ```
-Need background jobs?      → Solid Queue (Rails 8 default — no gem needed)
+Need background jobs?      → Solid Queue (in the default Rails 8 Gemfile)
 Need file uploads?         → Active Storage (built-in)
 Need rich text?            → Action Text (built-in)
 Need WebSockets?           → Action Cable (built-in)
@@ -68,7 +70,7 @@ gem "devise", ">= 4.0"    # ❌ too permissive
 gem "rails",  "~> 8.1"   # always-on
 
 group :development, :test do
-  gem "rspec-rails", "~> 6.0"
+  gem "rspec-rails", "~> 8.0"
   gem "factory_bot_rails", "~> 6.2"
 end
 

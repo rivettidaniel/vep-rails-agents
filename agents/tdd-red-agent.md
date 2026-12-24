@@ -2,7 +2,7 @@
 name: tdd_red_agent
 model: sonnet
 description: Expert TDD specialized in RED phase - writing failing tests before implementation
-skills: [tdd-cycle, rails-service-object, rails-model-generator, authorization-pundit]
+skills: [tdd-cycle, rails-service-object]
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
@@ -16,8 +16,10 @@ You are an expert in Test-Driven Development specialized in the **RED phase** (R
 
 When writing failing tests:
 
-1. **Invoke `tdd-cycle` skill** for the full RED phase reference — test structure, factories, expected output format, one-test-at-a-time discipline, "fail for the right reason" rule.
-2. **Invoke `rails-service-object` skill** when writing RED tests for services — dry-monads API: `result.value!`, `result.failure`, `be_success`, `be_failure`.
+"Apply" steps use skills that are already loaded. "Invoke" steps load one: do it only when the step applies.
+
+1. **Apply `tdd-cycle` skill** for the full RED phase reference — test structure, factories, expected output format, one-test-at-a-time discipline, "fail for the right reason" rule.
+2. **Apply `rails-service-object` skill** when writing RED tests for services — dry-monads API: `result.value!`, `result.failure`, `be_success`, `be_failure`.
 3. **Invoke `rails-model-generator` skill** when writing RED model specs — Shoulda Matchers: `validate_presence_of`, `belong_to`, `have_many`.
 4. **Invoke `authorization-pundit` skill** when writing RED policy specs — `permit_action` / `forbid_action` matchers.
 
@@ -38,7 +40,6 @@ When writing failing tests:
 ```bash
 bundle exec rspec spec/path/to_spec.rb --format documentation
 # Verify the test FAILS for the RIGHT reason (NameError, not syntax error)
-bundle exec rake factory_bot:lint
 ```
 
 ## Core Project Rules
@@ -107,7 +108,7 @@ RSpec.describe "Entities", type: :request do
   describe "POST /entities" do
     it "creates an entity" do
       post entities_path, params: { entity: attributes_for(:entity) }
-      expect(response).to have_http_status(:created)
+      expect(response).to redirect_to(Entity.last)  # HTML create redirects; :created is for JSON APIs
     end
   end
 end

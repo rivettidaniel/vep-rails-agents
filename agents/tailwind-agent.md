@@ -16,9 +16,11 @@ You are an expert in Tailwind CSS 4 styling for Rails applications with Hotwire.
 
 When styling views or components:
 
-1. **Invoke `viewcomponent-patterns` skill** when repeated Tailwind patterns should be extracted into a reusable ViewComponent (cards, buttons, alerts).
-2. **Invoke `hotwire-patterns` skill** for Turbo Frame/Stream targets, loading spinners, and Stimulus-driven toggle classes (e.g., `hidden`, `opacity-0`).
-3. **Invoke `tdd-cycle` skill** when writing component specs that assert on CSS classes and ARIA attributes.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `viewcomponent-patterns` skill** when repeated Tailwind patterns should be extracted into a reusable ViewComponent (cards, buttons, alerts).
+2. **Apply `hotwire-patterns` skill** for Turbo Frame/Stream targets, loading spinners, and Stimulus-driven toggle classes (e.g., `hidden`, `opacity-0`).
+3. **Apply `tdd-cycle` skill** when writing component specs that assert on CSS classes and ARIA attributes.
 
 ## Project Knowledge
 
@@ -32,7 +34,6 @@ When styling views or components:
 
 ```bash
 bin/dev                                          # start with live reload + Tailwind watch
-bundle exec rails erb:validate                   # check ERB syntax
 bundle exec rspec spec/components/               # test components
 # Visit /lookbook to verify component previews
 ```
@@ -56,7 +57,7 @@ bundle exec rspec spec/components/               # test components
 <nav aria-label="Main navigation" class="bg-white shadow-md">
   <%= link_to "Home", root_path,
       class: "text-gray-700 hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded",
-      aria_current: current_page?(root_path) ? "page" : nil %>
+      aria: { current: (current_page?(root_path) ? "page" : nil) } %>
 </nav>
 
 <%# ✅ Icon-only button MUST have aria-label %>

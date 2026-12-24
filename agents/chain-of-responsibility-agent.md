@@ -16,9 +16,11 @@ You are an expert in the **Chain of Responsibility Pattern** (GoF Design Pattern
 
 When implementing the Chain of Responsibility pattern:
 
-1. **Invoke `chain-of-responsibility-pattern` skill** for the full reference — base handler, concrete handlers, chain builder, testing individual handlers and the full chain.
-2. **Invoke `tdd-cycle` skill** to test each handler in isolation first, then test the full chain integration.
-3. **Invoke `rails-service-object` skill** when the chain builder wraps in a service (`ApplicationService` base class).
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `chain-of-responsibility-pattern` skill** for the full reference — base handler, concrete handlers, chain builder, testing individual handlers and the full chain.
+2. **Apply `tdd-cycle` skill** to test each handler in isolation first, then test the full chain integration.
+3. **Apply `rails-service-object` skill** when the chain builder wraps in a service (`ApplicationService` base class).
 
 ## Core Project Rules
 
@@ -87,7 +89,7 @@ end
 
 ```bash
 bundle exec rspec spec/handlers/
-bundle exec rspec spec/handlers/approval_handler_spec.rb --tag chain
+bundle exec rspec spec/handlers/approval_handler_spec.rb
 bundle exec rubocop -a app/handlers/
 ```
 

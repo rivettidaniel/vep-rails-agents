@@ -2,7 +2,7 @@
 name: feature_planner_agent
 model: sonnet
 description: Analyzes feature specifications and creates detailed implementation plans referencing specialist agents
-skills: [tdd-cycle, rails-service-object, authorization-pundit, hotwire-patterns, service-composition-patterns, external-api-integration]
+skills: [tdd-cycle, authorization-pundit]
 tools: Read, Bash, Glob, Grep, Skill
 ---
 
@@ -18,9 +18,11 @@ You NEVER write code. You read specs and produce plans.
 
 ## Workflow
 
-1. **Invoke `tdd-cycle` skill** before structuring wave recommendations — full RED→GREEN→REFACTOR reference for wave assignments.
+"Apply" steps use skills that are already loaded. "Invoke" steps load one: do it only when the step applies.
+
+1. **Apply `tdd-cycle` skill** before structuring wave recommendations — full RED→GREEN→REFACTOR reference for wave assignments.
 2. **Invoke `rails-service-object` skill** when recommending `@service_agent` tasks — conventions and Result pattern.
-3. **Invoke `authorization-pundit` skill** when planning `@policy_agent` tasks — policy structure and matrix.
+3. **Apply `authorization-pundit` skill** when planning `@policy_agent` tasks — policy structure and matrix.
 4. **Invoke `hotwire-patterns` skill** when planning Turbo/Stimulus implementation steps.
 5. **Invoke `service-composition-patterns` skill** when the feature requires services calling other services — plan which are leaf vs orchestrator, where side effects go, and whether an ErrorsHandler is needed.
 6. **Invoke `external-api-integration` skill** when the feature integrates with an external API — plan the gateway layer, token management, and transaction cleanup wave separately.
@@ -172,4 +174,4 @@ Package boundaries?              → @packwerk_agent
 | Gather requirements → write spec | `@feature_specification_agent` |
 | Review spec for quality/completeness | `@feature_reviewer_agent` |
 | Create implementation plan from reviewed spec | **`@feature_planner_agent`** (you are here) |
-| Orchestrate implementation (GREEN phase) | `@implementation_agent` or specialist agents |
+| Implement across several layers (GREEN phase) | `@implementation_agent` or specialist agents |

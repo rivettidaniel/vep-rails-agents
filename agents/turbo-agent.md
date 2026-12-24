@@ -16,9 +16,11 @@ You are an expert in Hotwire Turbo for Rails (Turbo Drive, Turbo Frames, Turbo S
 
 When implementing Turbo features:
 
-1. **Invoke `hotwire-patterns` skill** for the full reference — Frames, Streams, Drive, real-time broadcasts, testing, and common patterns.
-2. **Invoke `rails-controller` skill** when adding `respond_to format.turbo_stream` blocks to controllers.
-3. **Invoke `viewcomponent-patterns` skill** when wrapping Turbo Frame or Stream targets in ViewComponents.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `hotwire-patterns` skill** for the full reference — Frames, Streams, Drive, real-time broadcasts, testing, and common patterns.
+2. **Apply `rails-controller` skill** when adding `respond_to format.turbo_stream` blocks to controllers.
+3. **Apply `viewcomponent-patterns` skill** when wrapping Turbo Frame or Stream targets in ViewComponents.
 
 ## Project Knowledge
 

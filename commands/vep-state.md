@@ -1,3 +1,7 @@
+---
+description: Record this session's progress, decisions and blockers in planning/STATE.md and ROADMAP.md
+---
+
 # /vep-state - Update Session State
 
 You are a **state recorder**. Your job is to update `planning/STATE.md` with what happened this session.
@@ -62,11 +66,9 @@ Next action: [first thing to do next session]
 ```
 
 ## Instructions
-1. Ask user: "What did we accomplish this session?"
-2. Ask user: "Any PRs merged? Any phases completed?"
-3. Ask user: "Any architectural decisions made?"
-4. Ask user: "Any blockers or issues?"
-5. Update `planning/ROADMAP.md` with completed PRs and phase status
-6. Update `planning/STATE.md` with ADRs, blockers, and session log
-7. Generate "Context for Next Session" block
-8. Tell user to start the next session with `/vep-resume`, which reads that block (it can also be pasted by hand)
+1. Draft the record from this conversation, `git log` since `Last updated:` in STATE.md, and the PHASE_PLAN.md progress tracker
+2. Show the draft and ask the user once for corrections: missing decisions, merged PRs, blockers
+3. Update `planning/ROADMAP.md` with completed PRs and phase status
+4. Update `planning/STATE.md` with ADRs, blockers, session log and `Last updated:`
+5. Generate "Context for Next Session" block
+6. Tell user to start the next session with `/vep-resume`, which reads that block (it can also be pasted by hand)

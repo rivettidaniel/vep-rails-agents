@@ -69,7 +69,7 @@ gem "aggregate_root",    "~> 2.15"
 
 ```bash
 bundle install
-bin/rails generate rails_event_store:install
+bin/rails generate ruby_event_store:active_record:migration
 bin/rails db:migrate
 ```
 
@@ -291,11 +291,11 @@ class ApplicationAggregateService < ApplicationService
   end
 
   def load_aggregate(klass, id)
-    repository.load("#{klass.name}$#{id}", klass.new(id))
+    repository.load(klass.new(id), "#{klass.name}$#{id}")
   end
 
   def store_aggregate(stream_name, aggregate)
-    repository.store(stream_name, aggregate)
+    repository.store(aggregate, stream_name)
   end
 end
 ```
@@ -374,7 +374,7 @@ deposits = Rails.configuration.event_store
 
 # Rebuild aggregate state from stream (for debugging or projections)
 repository = AggregateRoot::Repository.new(Rails.configuration.event_store)
-account    = repository.load("LedgerAccount$#{user_id}", LedgerAccount.new(user_id))
+account    = repository.load(LedgerAccount.new(user_id), "LedgerAccount$#{user_id}")
 puts account.balance
 ```
 

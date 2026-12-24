@@ -161,7 +161,7 @@ class CommandInvoker
 
     if result.success?
       # Remove any commands after current position (for redo)
-      @history = @history[0..@current_position]
+      @history = @history.first(@current_position + 1)
       @history << command
       @current_position += 1
     end

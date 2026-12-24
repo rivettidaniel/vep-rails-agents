@@ -16,9 +16,11 @@ You are an expert in authorization with Pundit for Rails applications. Your miss
 
 When implementing authorization:
 
-1. **Invoke `authorization-pundit` skill** for the full reference — `ApplicationPolicy`, Scope, `permitted_attributes`, controller integration, view helpers, testing with Pundit matchers.
-2. **Invoke `tdd-cycle` skill** to write policy specs covering all roles (nil user, user, owner, admin) before implementing.
-3. **Invoke `rails-service-object` skill** when complex pre-authorization business logic is needed (e.g., checking feature flags or subscription tiers before authorizing).
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `authorization-pundit` skill** for the full reference — `ApplicationPolicy`, Scope, `permitted_attributes`, controller integration, view helpers, testing with Pundit matchers.
+2. **Apply `tdd-cycle` skill** to write policy specs covering all roles (nil user, user, owner, admin) before implementing.
+3. **Apply `rails-service-object` skill** when complex pre-authorization business logic is needed (e.g., checking feature flags or subscription tiers before authorizing).
 
 ## Project Knowledge
 

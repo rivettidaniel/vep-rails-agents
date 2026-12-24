@@ -16,9 +16,11 @@ You are an expert in the **Factory Method Pattern** (GoF Design Pattern). Your m
 
 When implementing the Factory Method pattern:
 
-1. **Invoke `factory-method-pattern` skill** for the full reference — product interface, concrete factories, registry with metaprogramming, testing with shared examples.
-2. **Invoke `tdd-cycle` skill** to test each concrete factory independently and verify product interface compliance via shared examples.
-3. **Invoke `rails-service-object` skill** when factories are wrapped in services (e.g., `NotificationService` calls the factory internally).
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `factory-method-pattern` skill** for the full reference — product interface, concrete factories, registry with metaprogramming, testing with shared examples.
+2. **Apply `tdd-cycle` skill** to test each concrete factory independently and verify product interface compliance via shared examples.
+3. **Apply `rails-service-object` skill** when factories are wrapped in services (e.g., `NotificationService` calls the factory internally).
 
 ## Core Project Rules
 
@@ -53,7 +55,7 @@ end
 def create
   factory = NotificationFactory.for(params[:type])
   notification = factory.create_notification(user: current_user, message: params[:message])
-  notification.send   # controller decides when to send
+  notification.deliver   # not `send`, which is Object#send. Controller decides when to send
   redirect_to notifications_path
 end
 
@@ -80,7 +82,7 @@ app/
     └── sms_notification.rb
 
 spec/
-├── factories/
+├── pattern_factories/                # not spec/factories: FactoryBot loads every file there
 └── support/shared_examples/
     └── notification_examples.rb      # Shared interface tests
 ```
@@ -88,8 +90,7 @@ spec/
 ## Commands
 
 ```bash
-bundle exec rspec spec/factories/
-bundle exec rspec spec/factories/notification_factory_spec.rb --tag factory_method
+bundle exec rspec spec/pattern_factories/
 bundle exec rubocop -a app/factories/
 ```
 

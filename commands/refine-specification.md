@@ -1,8 +1,7 @@
 ---
 name: refine-specification
 description: Ask clarifying questions to refine feature specification with structured answers
-tools: [Read]
-color: blue
+allowed-tools: Read
 ---
 
 # 📋 Feature Specification Refinement
@@ -53,7 +52,7 @@ Ask questions like:
 ### 👥 Domain 2: Users & Workflows
 
 Ask questions like:
-- Who are the primary users of this feature? (roles: planner, admin, other?)
+- Who are the primary users of this feature? (visitor, user, owner, admin?)
 - What is the main happy path workflow?
 - What edge cases or error scenarios must be handled?
 - What permissions/authorization rules apply?
@@ -139,7 +138,7 @@ After all questions are answered, generate a comprehensive summary in this exact
 ## 2. Users & Workflows
 
 ### Target Users
-- **Role:** [planner/admin/both]
+- **Role:** [visitor/user/owner/admin]
 - **Use Case:** [Primary scenario]
 
 ### Happy Path Workflow
@@ -208,7 +207,7 @@ After all questions are answered, generate a comprehensive summary in this exact
 ### Security
 - **Sensitive Data:** [what needs protection]
 - **Authorization:** [Pundit policies needed]
-- **Data Isolation:** [multi-tenant scoping]
+- **Data Isolation:** [account scoping, if the app is multi-tenant]
 
 ### Accessibility
 - **Standards:** WCAG 2.1 AA (project default)
@@ -241,8 +240,8 @@ After all questions are answered, generate a comprehensive summary in this exact
 
 ✅ **This refined specification is ready for:**
 
-1. **Implementation Planning** - Use `feature-planner-agent` to break down into tasks
-2. **TDD Workflow** - Use `tdd-orchestrator-agent` to coordinate development
+1. **Implementation Planning** - `/vep-feature`, or `@feature_planner_agent` for a plan without planning files
+2. **TDD Workflow** - `/vep-wave 1`, or `@tdd_red_agent` without VEP
 3. **Technical Design** - Create detailed architecture docs if needed
 
 📋 **Copy this summary** and save it to `planning/features/[feature-name].md`

@@ -84,7 +84,7 @@ class IdempotencyRecord < ApplicationRecord
     completed: "completed"
   }
 
-  validates :idempotency_key, presence: true, uniqueness: true
+  validates :idempotency_key, presence: true  # uniqueness comes from the DB index, see create_lock!
   validates :expires_at, presence: true
 
   scope :expired, -> { where("expires_at < ?", Time.current) }
@@ -111,6 +111,9 @@ module Idempotent
   class ExecuteService < ApplicationService
     DEFAULT_TTL      = 24.hours
     DEFAULT_LOCK_TTL = 30.seconds
+
+    # ApplicationService.call forwards the block to `new`; this service needs it in `call`
+    def self.call(**options, &block) = new(**options).call(&block)
 
     def initialize(key:, ttl: DEFAULT_TTL, lock_ttl: DEFAULT_LOCK_TTL, requester_type: nil)
       @key            = key

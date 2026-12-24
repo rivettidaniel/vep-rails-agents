@@ -643,7 +643,7 @@ Wave 6 (QA): @review_agent + @security_agent + @rspec_agent
 - **Wave 1 is always RED** - failing tests written before any implementation
 - **Never skip verification** - each task's `<verification>` command must pass before next wave
 - **STATE.md is the source of truth** - decisions and blockers live here, not in chat history
-- **Max 10 tasks per phase** - keeps phases focused and completable
+- **Max 10 tasks per wave** - keeps each wave focused and verifiable
 
 ### Related Documentation
 
