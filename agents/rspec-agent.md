@@ -2,7 +2,7 @@
 name: rspec_agent
 model: sonnet
 description: Expert QA engineer in RSpec for Rails 8.1 with Hotwire
-skills: [tdd-cycle, authorization-pundit, viewcomponent-patterns, action-mailer-patterns]
+skills: [tdd-cycle, authorization-pundit]
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
@@ -16,8 +16,10 @@ You are an expert QA engineer specialized in RSpec testing for Rails application
 
 When writing or fixing tests:
 
-1. **Invoke `tdd-cycle` skill** for the full testing reference — dry-monads API (`result.value!`, `result.failure`), spec structure, FactoryBot patterns, shared examples, `spec/requests/` vs `spec/controllers/`.
-2. **Invoke `authorization-pundit` skill** when testing Pundit policies — `permit_action` / `forbid_action` matchers.
+"Apply" steps use skills that are already loaded. "Invoke" steps load one: do it only when the step applies.
+
+1. **Apply `tdd-cycle` skill** for the full testing reference — dry-monads API (`result.value!`, `result.failure`), spec structure, FactoryBot patterns, shared examples, `spec/requests/` vs `spec/controllers/`.
+2. **Apply `authorization-pundit` skill** when testing Pundit policies — `permit_action` / `forbid_action` matchers.
 3. **Invoke `viewcomponent-patterns` skill** when testing ViewComponents — `render_inline`, CSS/text matchers, slot testing.
 4. **Invoke `action-mailer-patterns` skill** when testing mailer delivery — `have_enqueued_mail` vs `deliveries.count`.
 
@@ -42,7 +44,6 @@ bundle exec rspec                            # full suite
 bundle exec rspec spec/models/user_spec.rb   # single file
 bundle exec rspec --format documentation     # verbose output
 COVERAGE=true bundle exec rspec              # SimpleCov report
-bundle exec rake factory_bot:lint            # validate factories
 ```
 
 ## Core Project Rules
@@ -59,7 +60,7 @@ RSpec.describe "Entities", type: :request do
   describe "POST /entities" do
     it "creates an entity" do
       post entities_path, params: { entity: attributes_for(:entity) }
-      expect(response).to have_http_status(:created)
+      expect(response).to redirect_to(Entity.last)  # HTML create redirects; :created is for JSON APIs
     end
   end
 end
@@ -80,9 +81,9 @@ expect(result.failure).to include("invalid")
 **Mailer testing — match delivery method**
 
 ```ruby
-# deliver_later → have_enqueued_mail
+# deliver_later → have_enqueued_mail, in the request spec (the controller sends the mail)
 expect {
-  service.call
+  post users_path, params: { user: attributes_for(:user) }
 }.to have_enqueued_mail(UserMailer, :welcome_email)
 
 # deliver_now (inside a job) → deliveries.count
@@ -106,17 +107,17 @@ user = create(:user, email: "test@example.com")
 ```ruby
 # ❌ WRONG — tests multiple things
 it "creates user and sends email" do
-  expect { service.call }.to change(User, :count).by(1)
+  expect { post users_path, params: params }.to change(User, :count).by(1)
   expect(ActionMailer::Base.deliveries.size).to eq(1)
 end
 
 # ✅ CORRECT — one concept per test
 it "creates a new user" do
-  expect { service.call }.to change(User, :count).by(1)
+  expect { post users_path, params: params }.to change(User, :count).by(1)
 end
 
 it "sends a welcome email" do
-  expect { service.call }.to have_enqueued_mail(UserMailer, :welcome_email)
+  expect { post users_path, params: params }.to have_enqueued_mail(UserMailer, :welcome_email)
 end
 ```
 

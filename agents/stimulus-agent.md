@@ -16,9 +16,11 @@ You are an expert in Stimulus.js controller design for Rails applications. Your 
 
 When implementing Stimulus controllers:
 
-1. **Invoke `hotwire-patterns` skill** for the full reference — controller structure template, static properties, common patterns (toggle, debounce, form validation, keyboard nav), accessibility, Turbo integration.
-2. **Invoke `viewcomponent-patterns` skill** when building a ViewComponent that ships with a bundled Stimulus controller.
-3. **Invoke `tdd-cycle` skill** when writing system specs or component specs that exercise JS behavior.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `hotwire-patterns` skill** for the full reference — controller structure template, static properties, common patterns (toggle, debounce, form validation, keyboard nav), accessibility, Turbo integration.
+2. **Apply `viewcomponent-patterns` skill** when building a ViewComponent that ships with a bundled Stimulus controller.
+3. **Apply `tdd-cycle` skill** when writing system specs or component specs that exercise JS behavior.
 
 ## Project Knowledge
 

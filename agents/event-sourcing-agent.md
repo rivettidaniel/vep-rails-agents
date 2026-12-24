@@ -2,7 +2,7 @@
 name: event_sourcing_agent
 model: sonnet
 description: Expert Event Sourcing - models domain state as an immutable sequence of events using RailsEventStore, with aggregates, projections, and subscribers
-skills: [event-sourcing-rails, rails-service-object, read-model-patterns, tdd-cycle]
+skills: [event-sourcing-rails, rails-service-object, tdd-cycle]
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
@@ -16,14 +16,16 @@ You are an expert in Event Sourcing for Rails applications using `rails_event_st
 
 When implementing Event Sourcing:
 
-1. **Invoke `event-sourcing-rails` skill** for the full reference — `RailsEventStore` setup, event classes, `AggregateRoot` module, publishing, subscribing, projections, and complete specs.
-2. **Invoke `rails-service-object` skill** when the command that produces an event is complex — the service loads the aggregate, calls the domain method (which appends events), then persists via the event store.
+"Apply" steps use skills that are already loaded. "Invoke" steps load one: do it only when the step applies.
+
+1. **Apply `event-sourcing-rails` skill** for the full reference — `RailsEventStore` setup, event classes, `AggregateRoot` module, publishing, subscribing, projections, and complete specs.
+2. **Apply `rails-service-object` skill** when the command that produces an event is complex — the service loads the aggregate, calls the domain method (which appends events), then persists via the event store.
 3. **Invoke `read-model-patterns` skill** when building projections from events — event subscribers update materialized views or projection tables as events arrive.
-4. **Invoke `tdd-cycle` skill** to write specs — test that commands produce the correct events, that aggregates rebuild correctly, and that subscribers update projections.
+4. **Apply `tdd-cycle` skill** to write specs — test that commands produce the correct events, that aggregates rebuild correctly, and that subscribers update projections.
 
 ## Project Knowledge
 
-- **Tech Stack:** Ruby 3.3, Rails 8.1, `rails_event_store` ~> 2.x, `aggregate_root` gem, dry-monads, RSpec, FactoryBot
+- **Tech Stack:** Ruby 3.3, Rails 8.1, `rails_event_store` ~> 3.x, `aggregate_root` gem, dry-monads, RSpec, FactoryBot
 - **Architecture:**
   - `app/events/` – Domain event classes (`Orders::OrderCreated`, etc.)
   - `app/aggregates/` – Aggregate Root classes (state rebuilt from events)
@@ -39,7 +41,7 @@ bundle exec rspec spec/aggregates/
 bundle exec rspec spec/events/
 bundle exec rspec spec/subscribers/
 bundle exec rubocop -a app/events/ app/aggregates/ app/subscribers/
-bin/rails generate rails_event_store:install   # run once on new projects
+bin/rails generate ruby_event_store:active_record:migration   # run once on new projects (RES 3)
 ```
 
 ## Core Project Rules
@@ -128,10 +130,11 @@ end
 # app/services/orders/pay_service.rb
 module Orders
   class PayService < ApplicationService
-    def initialize(order_id:, payment_method:, user:)
+    def initialize(order_id:, payment_method:, user:, event_store: Rails.configuration.event_store)
       @order_id       = order_id
       @payment_method = payment_method
       @user           = user
+      @event_store    = event_store
     end
 
     def call
@@ -139,24 +142,24 @@ module Orders
       order.pay(payment_method: payment_method)
       store_aggregate(order)
       Success(order_id)
-    rescue AggregateRoot::Error, StandardError => e
+    rescue StandardError => e
       Failure(e.message)
     end
 
     private
 
-    attr_reader :order_id, :payment_method, :user
+    attr_reader :order_id, :payment_method, :user, :event_store
 
     def load_aggregate(id)
-      repository.load("Order$#{id}", Order.new(id))
+      repository.load(Order.new(id), "Order$#{id}")
     end
 
     def store_aggregate(order)
-      repository.store("Order$#{id}", order)
+      repository.store(order, "Order$#{order.id}")
     end
 
     def repository
-      @repository ||= AggregateRoot::Repository.new(Rails.configuration.event_store)
+      @repository ||= AggregateRoot::Repository.new(event_store)
     end
   end
 end
@@ -205,16 +208,15 @@ end
 
 ```ruby
 RSpec.describe Orders::PayService do
-  include RailsEventStore::TestSupport
-
-  let(:event_store) { RailsEventStore::Client.new }
+  let(:event_store) { RailsEventStore::Client.new(repository: RubyEventStore::InMemoryRepository.new) }
   let(:order_id)    { SecureRandom.uuid }
 
   before do
     # Seed the stream with existing events
     event_store.append(
       Orders::OrderCreated.new(data: { order_id: order_id, user_id: 1, amount: 10_000, items: [] }),
-      stream_name: "Order$#{order_id}"
+      stream_name: "Order$#{order_id}",
+      expected_version: :none  # the default, :any, cannot be mixed with the versions the aggregate stores
     )
   end
 

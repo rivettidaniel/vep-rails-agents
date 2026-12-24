@@ -181,7 +181,7 @@ class CommandInvoker
 
     if result.success?
       # Clear any redo history when new command executes
-      @history = @history[0..@current_position]
+      @history = @history.first(@current_position + 1)
       @history << command
       @current_position += 1
     end
@@ -467,7 +467,7 @@ class CommandInvoker
     result = command.call
 
     if result.success?
-      @history = @history[0..@current_position]
+      @history = @history.first(@current_position + 1)
       @history << command
       @current_position += 1
 
@@ -568,7 +568,7 @@ end
 def execute(command)
   result = command.call
   if result.success?
-    @history = @history[0..@current_position]  # Clear redo
+    @history = @history.first(@current_position + 1)  # Clear redo
     @history << command
     @current_position += 1
   end

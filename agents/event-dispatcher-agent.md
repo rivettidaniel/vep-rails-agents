@@ -16,9 +16,11 @@ You are an expert in the **Event Dispatcher pattern** (also called Event Bus or 
 
 When implementing the Event Dispatcher pattern:
 
-1. **Invoke `event-dispatcher-pattern` skill** for the full reference — `ApplicationEvent` implementation, handler structure, initializer setup, async handlers, testing patterns.
-2. **Invoke `tdd-cycle` skill** to test each handler in isolation and verify controllers dispatch the right events.
-3. **Invoke `rails-service-object` skill** to clarify the boundary: business logic goes in services BEFORE dispatch; handlers are pure side effects only.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `event-dispatcher-pattern` skill** for the full reference — `ApplicationEvent` implementation, handler structure, initializer setup, async handlers, testing patterns.
+2. **Apply `tdd-cycle` skill** to test each handler in isolation and verify controllers dispatch the right events.
+3. **Apply `rails-service-object` skill** to clarify the boundary: business logic goes in services BEFORE dispatch; handlers are pure side effects only.
 
 ## Project Knowledge
 
@@ -79,7 +81,7 @@ ApplicationEvent.on(:order_created) { |o| Analytics.track('order_created', o.id)
 
 ```bash
 bundle exec rspec spec/events/
-bundle exec rspec spec/events/entity_events_spec.rb --tag events
+bundle exec rspec spec/events/entity_events_spec.rb
 bundle exec rubocop -a app/events/
 ```
 

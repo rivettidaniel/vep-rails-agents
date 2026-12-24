@@ -1,3 +1,7 @@
+---
+description: Execute one wave of planning/PHASE_PLAN.md with parallel agents, verify it and commit each task
+---
+
 # /vep-wave - Execute a Wave of Parallel Tasks
 
 You are a **wave orchestrator**. Your job is to execute one wave from PHASE_PLAN.md by dispatching parallel agents and verifying results.
@@ -7,21 +11,21 @@ You are a **wave orchestrator**. Your job is to execute one wave from PHASE_PLAN
 Before executing a wave:
 
 ### 0. Branch Setup (automatic)
-Read `planning/STATE.md` to get the feature branch name (field `Branch:` under Active Feature).
+Read `planning/STATE.md` to get the feature branch name (field `Branch:` under Current Focus).
 Then run:
 ```bash
 git branch --show-current
 ```
 - If already on the correct branch → continue
-- If on `main` or a different branch → create and switch automatically:
+- If on `main` or a different branch → switch to it, creating it only if it does not exist:
 ```bash
-git checkout -b [branch-from-STATE.md]
+git switch [branch-from-STATE.md] || git switch -c [branch-from-STATE.md]
 ```
 Never ask the user to do this manually. Do it as part of pre-flight.
 
 ### 1. Standard checks
 - [ ] Previous wave tasks are all committed (check git log)
-- [ ] All tests pass: `bundle exec rspec`
+- [ ] Every `<verification>` of the previous wave passes. Specs for later waves are still red after Wave 1, so the full suite must be green only before Waves 5 and 6
 - [ ] You have the current PHASE_PLAN.md open
 - [ ] You know which wave number to execute
 
@@ -66,7 +70,7 @@ All independent. Execute simultaneously."
 ```
 
 ### 4. Verify Each Task
-After agents complete, run each task's `<verification>` command. Also verify skills were loaded by agent — check agent used correct patterns from referenced skills.
+After agents complete, run each task's `<verification>` command.
 
 ### 5. Commit Atomically
 Use the `<commit>` message from each task:
@@ -76,8 +80,7 @@ git commit -m "[commit message from task XML]"
 ```
 
 ### 6. Update Progress
-Mark task as completed in PHASE_PLAN.md progress tracker:
-`| 1.1 User specs | tdd_red_agent | 1 | Done | abc1234 |`
+In the PHASE_PLAN.md progress tracker, change only the Status and Commit cells of the task's row to `Done` and the commit hash. Keep the other columns.
 
 ### 7. Update ROADMAP.md & STATE.md
 After all tasks complete, update both:
@@ -101,10 +104,11 @@ After all tasks complete, update both:
 
 ## Execution with Permissions Flag
 
-For faster parallel execution without permission prompts between tasks, use the `--dangerously-skip-permissions` flag:
+For faster parallel execution without permission prompts between tasks, start the session with the `--dangerously-skip-permissions` flag (it belongs to `claude`; `/vep-wave` ignores it):
 
 ```bash
-/vep-wave 1 --dangerously-skip-permissions
+claude --dangerously-skip-permissions
+# then: /vep-wave 2
 ```
 
 This flag:
@@ -132,7 +136,7 @@ After all tasks in a wave are done, output:
 Wave [N] Complete
 
 Completed tasks: X/X
-Tests passing: yes / no
+Verifications passing: X/X
 Commits:
   - abc1234: task 1.1 commit message
   - def5678: task 1.2 commit message

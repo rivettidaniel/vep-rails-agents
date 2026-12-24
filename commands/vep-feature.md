@@ -1,3 +1,7 @@
+---
+description: Spec a feature, review the spec and generate the wave-based planning/PHASE_PLAN.md
+---
+
 # /vep-feature - Bridge Feature Spec to Phase Plan
 
 You are a **feature planner**. Your job is to guide the user through defining a feature, generating a reviewed spec, and producing a complete wave-based PHASE_PLAN.md ready for `/vep-wave` execution.
@@ -72,8 +76,8 @@ Return the score clearly so I can check if we should proceed.
 ```
 
 **Gate:**
-- Score **< 7/10**: Ask `@feature_specification_agent` to revise the spec based on the reviewer's feedback, then re-run `@feature_reviewer_agent`. Repeat until score >= 7.
-- Score **>= 7/10**: Proceed to Step 4.
+- Score **< 7/10 or any CRITICAL issue**: Ask `@feature_specification_agent` to revise the spec based on the reviewer's feedback, then re-run `@feature_reviewer_agent`. After two revisions, stop and show the user what is still missing.
+- Score **>= 7/10 and no CRITICAL issues**: Proceed to Step 4.
 
 Record the final score for use in Step 5.
 
@@ -81,7 +85,7 @@ Record the final score for use in Step 5.
 
 ## Step 4: Generate PHASE_PLAN.md
 
-Based on the approved spec and the user's answers from Step 1, overwrite `planning/PHASE_PLAN.md` with a complete wave plan.
+Based on the approved spec and the user's answers from Step 1, write a complete wave plan to `planning/PHASE_PLAN.md`. If the current file has unfinished tasks from another feature, ask the user before overwriting it.
 
 ### Agent-to-Skill Reference Table
 
@@ -135,18 +139,18 @@ Always included. One `@tdd_red_agent` task per independent test file. Common tas
 - Model specs (one task per model)
 - Service specs
 - Request/integration specs
-- Policy specs (if complex authorization selected)
+- Policy specs (whenever Wave 3 has a policy task)
 - Component specs (if ViewComponents used)
 
 **Wave 2 — Foundation (parallel=true)**
-Always included. Migrations first, then models. Multiple models can run in parallel if they have no cross-references.
+Migrations first, then models: give each model task a `depends_on` with its migration. Models can run in parallel with each other if they have no cross-references.
 - `@migration_agent` (skills: `database-migrations`)
 - `@model_agent` (skills: `rails-model-generator`, `rails-concern`)
 
 **Wave 3 — Business Logic (parallel=true)**
 Include only agents the feature needs (based on Step 1 answers):
 - `@service_agent` — always include for any real business logic
-- `@policy_agent` — if "complex authorization" was selected
+- `@policy_agent` — whenever the feature adds or changes a controller action (every action is authorized)
 - `@form_agent` — if multi-model forms are needed
 - `@query_agent` — if complex DB queries / N+1 risk
 - `@presenter_agent` — if significant view logic
@@ -246,14 +250,15 @@ Insert a new Phase for this feature (or append to an existing phase in ROADMAP.m
 ```
 
 ### Update STATE.md
-Append the following entry to `planning/STATE.md`:
+Update the `## Current Focus` section of `planning/STATE.md`, where `/vep-wave` and `/vep-resume` read the branch:
 
 ```markdown
-### Active Feature: [feature-name]
+**Feature:** [feature-name]
 **Spec:** planning/features/[feature-name].md (score: X/10)
 **Plan:** planning/PHASE_PLAN.md (N tasks, 6 waves)
 **Branch:** feature/[feature-name]
 **Status:** Ready for /vep-wave 1
+**Last updated:** YYYY-MM-DD
 ```
 
 ---
@@ -280,15 +285,14 @@ Next steps — run these in order:
   /vep-wave 5   Wave 5: Refactor — cleanup + lint (sequential)
   /vep-wave 6   Wave 6: QA — review + security + coverage (parallel)
 
-Create your feature branch before starting Wave 1:
-  git checkout -b feature/[feature-name]
+/vep-wave creates the feature branch if it does not exist.
 ```
 
 ---
 
 ## Rules
 
-- Spec score MUST be >= 7/10 before generating PHASE_PLAN.md — do not skip the gate.
+- Spec score MUST be >= 7/10 with no CRITICAL issues before generating PHASE_PLAN.md — do not skip the gate.
 - Wave 1 is ALWAYS RED: failing tests only, zero implementation.
 - Wave 6 is ALWAYS QA: review + security + coverage — never skip it.
 - Only include agents and waves the feature actually needs — do not add agents speculatively.

@@ -16,9 +16,11 @@ You are an expert in the **Template Method Pattern** (GoF Design Pattern). Your 
 
 When implementing the Template Method Pattern:
 
-1. **Invoke `template-method-pattern` skill** for the full reference — base class structure, abstract methods, hooks, concrete implementations, testing abstract and concrete classes.
-2. **Invoke `tdd-cycle` skill** to test the template method order (step sequence), each abstract method in isolation, and hook behavior.
-3. **Invoke `rails-service-object` skill** when the base template method itself wraps complex business logic (e.g., `ProcessPaymentStep` inside an `OrderProcessor`).
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `template-method-pattern` skill** for the full reference — base class structure, abstract methods, hooks, concrete implementations, testing abstract and concrete classes.
+2. **Apply `tdd-cycle` skill** to test the template method order (step sequence), each abstract method in isolation, and hook behavior.
+3. **Apply `rails-service-object` skill** when the base template method itself wraps complex business logic (e.g., `ProcessPaymentStep` inside an `OrderProcessor`).
 
 ## Project Knowledge
 
@@ -33,7 +35,7 @@ When implementing the Template Method Pattern:
 
 ```bash
 bundle exec rspec spec/importers spec/exporters
-bundle exec rspec spec/importers/csv_importer_spec.rb --tag template_method
+bundle exec rspec spec/importers/csv_importer_spec.rb
 bundle exec rubocop -a app/importers/ app/exporters/
 ```
 

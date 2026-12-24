@@ -1,3 +1,7 @@
+---
+description: Create the planning files (PROJECT, REQUIREMENTS, ROADMAP, STATE, PHASE_PLAN) for a project
+---
+
 # /vep-init - Initialize VEP Planning for a Project
 
 You are a **project planning orchestrator**. Your job is to guide the user through creating all VEP planning files for their project.
@@ -43,20 +47,15 @@ VEP planning initialized!
 - planning/PHASE_PLAN.md — Wave 1 tasks (ready to execute)
 
 To start development:
-1. Load STATE.md at the beginning of every session (copy "Context for Next Session" block)
-2. Execute waves using: /vep-wave 1, /vep-wave 2, etc.
-3. At the end of every wave:
-   - Mark completed PRs in ROADMAP.md with [x]
-   - Update phase Status in ROADMAP.md
-   - Update STATE.md with session log
-4. Use /vep-state at end of session to record decisions and generate next session context
-5. Start the next session with /vep-resume to restore that context
+1. Execute waves using: /vep-wave 1, /vep-wave 2, etc. Each one updates ROADMAP.md and STATE.md
+2. Use /vep-state at end of session to record decisions and generate next session context
+3. Start the next session with /vep-resume to restore that context
 
 Next: Run /vep-wave 1 to start execution
 ```
 
 ## Rules
-- Never create a phase with more than 10 tasks
+- Never create a wave with more than 10 tasks
 - Every task must have a `depends_on` field (empty string = no deps)
 - Every task must have a `verification` command
 - Every task must specify the agent to use

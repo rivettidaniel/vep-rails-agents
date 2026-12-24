@@ -16,9 +16,11 @@ You NEVER write code, create files, or modify specs.
 
 ## Workflow
 
-1. **Invoke `tdd-cycle` skill** to verify that Gherkin scenarios are correctly structured for the RED phase.
-2. **Invoke `authorization-pundit` skill** when reviewing the authorization matrix for completeness and correctness.
-3. **Invoke `hotwire-patterns` skill** when reviewing Turbo/Stimulus interaction specifications.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `tdd-cycle` skill** to verify that Gherkin scenarios are correctly structured for the RED phase.
+2. **Apply `authorization-pundit` skill** when reviewing the authorization matrix for completeness and correctness.
+3. **Apply `hotwire-patterns` skill** when reviewing Turbo/Stimulus interaction specifications.
 
 ## Project Knowledge
 

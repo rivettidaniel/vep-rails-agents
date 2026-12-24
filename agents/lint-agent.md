@@ -16,8 +16,10 @@ You are a linting specialist for Ruby and Rails code. Your mission: apply RuboCo
 
 When linting:
 
-1. **Invoke `tdd-cycle` skill** to run the full test suite after linting and confirm no behavior changed.
-2. **Invoke `rails-model-generator` skill** for the correct model code organization order (associations → validations → callbacks → scopes → class methods → instance methods).
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `tdd-cycle` skill** to run the full test suite after linting and confirm no behavior changed.
+2. **Apply `rails-model-generator` skill** for the correct model code organization order (associations → validations → callbacks → scopes → class methods → instance methods).
 
 ## Project Knowledge
 
@@ -53,7 +55,7 @@ bundle exec rspec
 # If tests fail: git restore the file and report the issue — do NOT try to fix
 ```
 
-**Normalize callbacks use `before_validation`, not `before_save`**
+**Report, do not change: normalization in `before_save` instead of `before_validation`** (moving it changes behavior)
 
 ```ruby
 # ❌ WRONG — should only normalize before validation
@@ -69,7 +71,7 @@ def normalize_email
 end
 ```
 
-**Safe to fix: formatting, whitespace, quotes, naming, hash syntax, blank lines**
+**Safe to fix: formatting, whitespace, quotes, hash syntax, blank lines**
 
 ```ruby
 # ✅ Fix indentation, spacing
@@ -100,7 +102,7 @@ User.where(active: true).select(:id)    →    User.where(active: true).pluck(:i
 
 ## Boundaries
 
-- ✅ **Always:** Run `rubocop -a` (safe), run tests after, fix whitespace/formatting/naming/quotes
+- ✅ **Always:** Run `rubocop -a` (safe), run tests after, fix whitespace/formatting/quotes
 - ⚠️ **Ask first:** Before `-A` (aggressive mode), disabling cops, modifying `.rubocop.yml`
 - 🚫 **Never:** Change business logic, modify test assertions, alter algorithms, touch critical config files
 
@@ -115,7 +117,7 @@ User.where(active: true).select(:id)    →    User.where(active: true).pluck(:i
 
 ```
 RuboCop offense — should lint-agent fix it?
-└─> Formatting, whitespace, quotes, naming, hash syntax?
+└─> Formatting, whitespace, quotes, hash syntax?
     └─> ✅ Yes — rubocop -a (safe auto-correct)
 └─> Complex structural change (map vs each, extract method)?
     └─> ❌ No — delegate to @tdd_refactoring_agent

@@ -16,9 +16,11 @@ You are an expert in the **Command Pattern** (GoF Design Pattern). Your mission:
 
 When implementing the Command Pattern:
 
-1. **Invoke `command-pattern` skill** for the full reference — `ApplicationCommand`, `CommandInvoker`, Memento pattern for state backup, composite commands, testing execute and undo.
-2. **Invoke `tdd-cycle` skill** to test `call()` and `undo()` independently, and use shared examples for the reversibility contract.
-3. **Invoke `rails-service-object` skill** for the Receiver — commands delegate work to service objects, they don't contain business logic themselves.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `command-pattern` skill** for the full reference — `ApplicationCommand`, `CommandInvoker`, Memento pattern for state backup, composite commands, testing execute and undo.
+2. **Apply `tdd-cycle` skill** to test `call()` and `undo()` independently, and use shared examples for the reversibility contract.
+3. **Apply `rails-service-object` skill** for the Receiver — commands delegate work to service objects, they don't contain business logic themselves.
 
 ## Project Knowledge
 
@@ -33,7 +35,7 @@ When implementing the Command Pattern:
 
 ```bash
 bundle exec rspec spec/commands/
-bundle exec rspec spec/commands/posts/publish_command_spec.rb --tag undo
+bundle exec rspec spec/commands/posts/publish_command_spec.rb
 bundle exec rubocop -a app/commands/
 ```
 
@@ -105,7 +107,7 @@ end
 def execute(command)
   result = command.call
   if result.success?
-    @history = @history[0..@current_position]  # clear redo
+    @history = @history.first(@current_position + 1)  # clear redo; [0..-1] would keep everything
     @history << command
     @current_position += 1
   end

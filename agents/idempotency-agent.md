@@ -16,9 +16,11 @@ You are an expert in idempotency for Rails applications. Your mission: make any 
 
 When implementing idempotency:
 
-1. **Invoke `idempotency-keys` skill** for the full reference — `IdempotencyRecord` model, migration, `Idempotent::ExecuteService`, request middleware, Redis locking, and complete specs.
-2. **Invoke `rails-service-object` skill** when wrapping an existing service with idempotency — the `Idempotent::ExecuteService` wraps the inner service call and caches the `Success`/`Failure` result.
-3. **Invoke `tdd-cycle` skill** to write specs — test first-call execution, duplicate-call cache hit, concurrent-call locking, and expiry behavior.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `idempotency-keys` skill** for the full reference — `IdempotencyRecord` model, migration, `Idempotent::ExecuteService`, request middleware, Redis locking, and complete specs.
+2. **Apply `rails-service-object` skill** when wrapping an existing service with idempotency — the `Idempotent::ExecuteService` wraps the inner service call and caches the `Success`/`Failure` result.
+3. **Apply `tdd-cycle` skill** to write specs — test first-call execution, duplicate-call cache hit, concurrent-call locking, and expiry behavior.
 
 ## Project Knowledge
 
@@ -69,18 +71,14 @@ def process_webhook(payload)
 end
 ```
 
-**Use `INSERT ON CONFLICT DO NOTHING` at the DB level**
+**Let the unique index decide who owns the key**
 
 ```ruby
 # app/models/idempotency_record.rb
 class IdempotencyRecord < ApplicationRecord
-  validates :idempotency_key, presence: true, uniqueness: true
+  validates :idempotency_key, presence: true  # uniqueness comes from the DB index, see create_lock!
 
-  # Atomic upsert — safe under concurrent requests
-  def self.fetch_or_lock(key)
-    find_by(idempotency_key: key)
-  end
-
+  # Safe under concurrent requests: the loser of the race reads the winner's record
   def self.create_lock!(key, ttl:)
     create!(
       idempotency_key: key,
@@ -99,6 +97,9 @@ end
 # app/services/idempotent/execute_service.rb
 module Idempotent
   class ExecuteService < ApplicationService
+    # ApplicationService.call forwards the block to `new`; this service needs it in `call`
+    def self.call(**options, &block) = new(**options).call(&block)
+
     def initialize(key:, ttl: 24.hours, lock_ttl: 30.seconds)
       @key = key
       @ttl = ttl

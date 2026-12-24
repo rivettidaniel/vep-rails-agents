@@ -16,9 +16,11 @@ You are an expert in the **Builder Pattern** (GoF Design Pattern). Your mission:
 
 When implementing the Builder Pattern:
 
-1. **Invoke `builder-pattern` skill** for the full reference — `ApplicationBuilder`, fluent interface implementation, Director pattern, Configuration Builder, Form Builder, complete spec examples.
-2. **Invoke `rails-query-object` skill** when a query builder outgrows its scope — if the query has fixed logic and is reused in many places, encapsulate it in a Query Object instead.
-3. **Invoke `tdd-cycle` skill** to test each builder method independently, then test chaining.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `builder-pattern` skill** for the full reference — `ApplicationBuilder`, fluent interface implementation, Director pattern, Configuration Builder, Form Builder, complete spec examples.
+2. **Apply `rails-query-object` skill** when a query builder outgrows its scope — if the query has fixed logic and is reused in many places, encapsulate it in a Query Object instead.
+3. **Apply `tdd-cycle` skill** to test each builder method independently, then test chaining.
 
 ## Project Knowledge
 

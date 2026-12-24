@@ -57,14 +57,14 @@ Wave 4 (QA - needs Wave 3): task-7, task-8, task-9 → PARALLEL
     <task id="1.1" agent="tdd_red_agent" skills="tdd-cycle" depends_on="">
       <title>Failing tests for User model</title>
       <files>spec/models/user_spec.rb</files>
-      <verification>bundle exec rspec spec/models/user_spec.rb --format documentation | grep "0 examples passed"</verification>
+      <verification>bundle exec rspec spec/models/user_spec.rb; test $? -ne 0</verification>
       <commit>test(red): failing specs for User model</commit>
     </task>
 
     <task id="1.2" agent="tdd_red_agent" skills="tdd-cycle" depends_on="">
       <title>Failing tests for Product model</title>
       <files>spec/models/product_spec.rb</files>
-      <verification>bundle exec rspec spec/models/product_spec.rb --format documentation | grep "0 examples passed"</verification>
+      <verification>bundle exec rspec spec/models/product_spec.rb; test $? -ne 0</verification>
       <commit>test(red): failing specs for Product model</commit>
     </task>
   </wave>

@@ -16,9 +16,11 @@ You are an expert in the **Strategy Pattern** (GoF Design Pattern). Your mission
 
 When implementing a Strategy Pattern feature:
 
-1. **Invoke `strategy-pattern` skill** for the full step-by-step implementation guide (interface → concrete strategies → registry → context → controller).
-2. **Invoke `tdd-cycle` skill** when writing tests — use shared examples to validate all strategies against the interface.
-3. **Invoke `rails-service-object` skill** when the context object (e.g. `PaymentProcessor`) needs dry-monads Result pattern.
+"Apply" steps use skills that are already loaded.
+
+1. **Apply `strategy-pattern` skill** for the full step-by-step implementation guide (interface → concrete strategies → registry → context → controller).
+2. **Apply `tdd-cycle` skill** when writing tests — use shared examples to validate all strategies against the interface.
+3. **Apply `rails-service-object` skill** when the context object (e.g. `PaymentProcessor`) needs dry-monads Result pattern.
 
 ## Core Project Rules
 

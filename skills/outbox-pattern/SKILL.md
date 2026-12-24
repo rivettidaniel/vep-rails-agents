@@ -163,15 +163,14 @@ module Outbox
     BATCH_SIZE = 100
 
     def call
-      messages = OutboxMessage
-        .publishable
-        .limit(BATCH_SIZE)
-        .lock("FOR UPDATE SKIP LOCKED")
-
       published = 0
-      messages.each do |msg|
-        publish(msg)
-        published += 1
+
+      # Row locks last only as long as the transaction that takes them
+      OutboxMessage.transaction do
+        OutboxMessage.publishable.limit(BATCH_SIZE).lock("FOR UPDATE SKIP LOCKED").each do |msg|
+          publish(msg)
+          published += 1 if msg.published?
+        end
       end
 
       Success(published)
@@ -201,7 +200,7 @@ end
 # app/jobs/outbox_publisher_job.rb
 class OutboxPublisherJob < ApplicationJob
   queue_as :outbox
-  retry_on StandardError, wait: :exponentially_longer, attempts: 5
+  retry_on StandardError, wait: :polynomially_longer, attempts: 5
 
   def perform
     result = Outbox::RelayService.call

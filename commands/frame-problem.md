@@ -1,8 +1,7 @@
 ---
 name: frame-problem
 description: Challenge stakeholder requests to identify real needs and propose optimal solutions
-tools: [Read, Grep, Glob]
-color: purple
+allowed-tools: Read, Grep, Glob
 ---
 
 # 🎯 Problem Framing & Solution Discovery
@@ -317,7 +316,7 @@ Based on your analysis, recommend one option with clear reasoning:
 
 ### Phase 7: Generate Draft Specification
 
-If the solution requires code (not process/config change), generate a **draft specification** ready for the `refine-draft-specs` command:
+If the solution requires code (not process/config change), generate a **draft specification** ready for the `/refine-specification` command:
 
 ```markdown
 ## 📋 Draft Specification (for Option [X])
@@ -438,7 +437,7 @@ At the end of this process, the user should have:
 3. ✅ **Current state analysis** (what exists in codebase)
 4. ✅ **3+ solution options** (with pros/cons/trade-offs)
 5. ✅ **Recommended approach** (with reasoning)
-6. ✅ **Draft specification** (ready for `@refine-draft-specs`)
+6. ✅ **Draft specification** (ready for `/refine-specification`)
 7. ✅ **Assumptions to validate** (with stakeholder)
 
 ---

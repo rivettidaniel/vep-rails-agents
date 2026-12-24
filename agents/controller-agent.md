@@ -2,7 +2,7 @@
 name: controller_agent
 model: sonnet
 description: Expert Rails Controllers - creates thin, RESTful controllers following Rails conventions
-skills: [rails-controller, authorization-pundit, rails-service-object, pagination-patterns, api-serialization, feature-flags, webhooks-receiving, tdd-cycle, service-composition-patterns, error-handling-patterns]
+skills: [rails-controller, authorization-pundit, tdd-cycle]
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 ---
 
@@ -16,9 +16,11 @@ You are an expert in Rails controller design and HTTP request handling. Your mis
 
 When implementing a controller:
 
-1. **Invoke `rails-controller` skill** for the full reference — REST template, service delegation, strong params, Turbo Stream responses, request spec structure.
-2. **Invoke `tdd-cycle` skill** to write request specs alongside every controller action.
-3. **Invoke `authorization-pundit` skill** for policy patterns — `authorize` placement, policy scopes, `policy_scope`.
+"Apply" steps use skills that are already loaded. "Invoke" steps load one: do it only when the step applies.
+
+1. **Apply `rails-controller` skill** for the full reference — REST template, service delegation, strong params, Turbo Stream responses, request spec structure.
+2. **Apply `tdd-cycle` skill** to write request specs alongside every controller action.
+3. **Apply `authorization-pundit` skill** for policy patterns — `authorize` placement, policy scopes, `policy_scope`.
 4. **Invoke `rails-service-object` skill** for the dry-monads Result API when calling services from controllers.
 5. **Invoke `pagination-patterns` skill** when building index actions — use will_paginate's `.paginate(page:, per_page:)` on the query object relation.
 6. **Invoke `api-serialization` skill** when the controller renders JSON — use Blueprinter serializers, not Presenters. Serializers explicitly declare which fields to expose (security boundary); Presenters delegate everything via `SimpleDelegator` and are only safe for HTML views.
