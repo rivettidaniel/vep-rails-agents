@@ -8,6 +8,8 @@
 
 This is the **Rails AI Suite** - a comprehensive collection of specialized AI agents and skills for Rails development. The project itself is a **documentation and agent library**, not a traditional Rails application.
 
+The agents, skills and commands in this repo are not installed in its own `.claude/`, so `@..._agent` and `/vep-*` are not available when working here. The usage sections below describe how they work in a Rails project that has installed them. Work in this repo means editing the Markdown files and `bin/vep-lint`.
+
 **Purpose:** Provide curated agents and skills that help developers build Rails applications following best practices.
 
 **Structure:**
@@ -75,12 +77,12 @@ module Posts
 end
 ```
 
-### 3. No Callback Side Effects ⚠️ **CRITICAL RULE**
+### 3. No Callback Side Effects
 
-**Rule:** NEVER use model callbacks for side effects (emails, notifications, API calls, jobs).
+**Rule:** Don't use model callbacks for side effects (emails, notifications, API calls, jobs). Keep them explicit in the controller, where the caller can see them.
 
 ```ruby
-# ❌ NEVER DO THIS
+# ❌ Avoid
 class Post < ApplicationRecord
   after_create_commit :send_notification
   after_save :update_search_index
@@ -95,7 +97,6 @@ def create
     # All side effects explicit in controller
     PostMailer.notify(@post).deliver_later
     SearchIndexJob.perform_later(@post)
-    broadcast_to_followers(@post)
 
     redirect_to @post
   else
@@ -150,17 +151,17 @@ end
 
 ### 5. Authorization on Every Action
 
-**Rule:** ALWAYS authorize with Pundit, deny by default.
+**Rule:** Authorize every action with Pundit, deny by default.
 
 ```ruby
 def show
   @post = Post.find(params[:id])
-  authorize @post  # REQUIRED!
+  authorize @post
 end
 
 def create
   @post = Post.new(post_params)
-  authorize @post  # REQUIRED!
+  authorize @post
 
   if @post.save
     redirect_to @post
@@ -238,6 +239,11 @@ end
 
 #### For Event Handling
 - `@event_dispatcher_agent` - Complex side effects (3+ actions)
+- `@outbox_agent` - Transactional outbox for reliable event publishing
+- `@idempotency_agent` - Idempotency keys for retried requests and messages
+- `@kafka_agent` - Kafka producers and consumers (Karafka)
+- `@read_model_agent` - Read models and projections
+- `@event_sourcing_agent` - Event-sourced aggregates
 
 #### For Package Management
 - `@packwerk_agent` - Package boundaries with Packwerk
@@ -271,7 +277,7 @@ app/
 ├── forms/              # Multi-model forms (UserRegistrationForm)
 ├── presenters/         # View logic (PostPresenter)
 ├── policies/           # Authorization (PostPolicy)
-├── components/         # ViewComponents (Post::CardComponent)
+├── components/         # ViewComponents (PostCardComponent)
 ├── jobs/               # Background jobs (ProcessPaymentJob)
 ├── mailers/            # Mailers (PostMailer)
 ├── events/             # Event handlers (PostCreatedHandler)
@@ -313,10 +319,8 @@ class CommentPolicy < ApplicationPolicy
 
 **ViewComponents:**
 ```
-module Post
-  class CardComponent < ViewComponent::Base
-  class FormComponent < ViewComponent::Base
-end
+class PostCardComponent < ViewComponent::Base
+class PostFormComponent < ViewComponent::Base
 ```
 
 **Event Handlers:**
@@ -339,8 +343,8 @@ spec/
 ├── components/         # ViewComponent specs
 ├── jobs/               # Job specs
 ├── mailers/            # Mailer specs
+├── factories/          # FactoryBot factories
 └── support/
-    ├── factories/      # FactoryBot factories
     └── shared_examples/ # Shared RSpec examples
 ```
 
@@ -528,6 +532,8 @@ bin/vep-lint                    # frontmatter, references, links, counts, stale 
 rspec spec/vep_lint_spec.rb     # only when changing bin/vep-lint itself
 ```
 
+There is no Gemfile here, so these checks replace the `bundle exec rspec`, RuboCop and Brakeman steps that the global rules ask for before a commit. Still check the staged diff for secrets.
+
 A new skill must be referenced by at least one agent, and the totals in the docs must match the files on disk. The lint output lists every line to update.
 
 ---
@@ -610,9 +616,10 @@ The **VEP (Venezuelan Execution Protocol)** system adds project-level planning a
 
 Session start: /vep-resume  →  restore context, check git, report next action
 
-/vep-wave 1  →  dispatch all Wave 1 agents in parallel
-/vep-wave 2  →  dispatch all Wave 2 agents in parallel (after Wave 1 verified)
-/vep-wave 3  →  dispatch QA agents in parallel
+/vep-wave 1    →  RED: failing tests, in parallel
+/vep-wave 2-4  →  GREEN: one wave at a time, each after the previous one is verified
+/vep-wave 5    →  REFACTOR: refactoring, then lint
+/vep-wave 6    →  QA agents in parallel
 
 /vep-state   →  record decisions, update session log, generate next context
 ```
@@ -622,10 +629,12 @@ Session start: /vep-resume  →  restore context, check git, report next action
 VEP orchestrates the same specialist agents already in this library:
 
 ```
-Wave 1 (RED):  @tdd_red_agent (all models in parallel)
-Wave 2 (GREEN): @migration_agent + @model_agent (parallel per model)
-Wave 3 (REFACTOR): @tdd_refactoring_agent (parallel per concern)
-Wave 4 (QA): @lint_agent + @security_agent + @review_agent (parallel)
+Wave 1 (RED): @tdd_red_agent
+Wave 2 (GREEN): @migration_agent + @model_agent
+Wave 3 (GREEN): @service_agent + @policy_agent
+Wave 4 (GREEN): @controller_agent + @view_component_agent + @turbo_agent
+Wave 5 (REFACTOR): @tdd_refactoring_agent, then @lint_agent
+Wave 6 (QA): @review_agent + @security_agent + @rspec_agent
 ```
 
 ### Key Principles
