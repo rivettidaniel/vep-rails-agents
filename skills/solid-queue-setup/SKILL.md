@@ -26,14 +26,14 @@ bundle add solid_queue
 # Install Solid Queue
 bin/rails solid_queue:install
 
-# Run migrations
-bin/rails db:migrate
+# Add a `queue` database to config/database.yml, then load db/queue_schema.rb
+bin/rails db:prepare
 ```
 
 ### Configuration
 
 ```yaml
-# config/solid_queue.yml
+# config/queue.yml
 default: &default
   dispatchers:
     - polling_interval: 1
@@ -53,7 +53,8 @@ production:
     - queues: [critical, default]
       threads: 5
       processes: 2
-    - queues: [low]
+    # A queue that no worker lists is never processed
+    - queues: [low, mailers, webhooks, outbox, maintenance, read_models]
       threads: 2
       processes: 1
 ```
@@ -61,7 +62,7 @@ production:
 ### Set as Active Job Adapter
 
 ```ruby
-# config/application.rb
+# config/application.rb (every environment then needs the queue database and config.solid_queue.connects_to)
 config.active_job.queue_adapter = :solid_queue
 
 # Or per environment
@@ -75,8 +76,8 @@ config.active_job.queue_adapter = :solid_queue
 Solid Queue Setup:
 - [ ] Add solid_queue gem
 - [ ] Run solid_queue:install
-- [ ] Run migrations
-- [ ] Configure queues in solid_queue.yml
+- [ ] Add the `queue` database to database.yml and run db:prepare
+- [ ] Configure queues in config/queue.yml
 - [ ] Set queue adapter in config
 - [ ] Create first job with spec
 - [ ] Test job execution
@@ -106,17 +107,17 @@ end
 class ProcessPaymentJob < ApplicationJob
   queue_as :critical
 
+  # Any other error. Declare it first: the last matching handler wins
+  rescue_from(StandardError) do |exception|
+    ErrorNotifier.notify(exception)
+    raise exception # Not retried: recorded as a failed execution
+  end
+
   # Retry on specific errors
   retry_on PaymentGatewayError, wait: :polynomially_longer, attempts: 5
 
   # Don't retry on these
   discard_on ActiveRecord::RecordNotFound
-
-  # Custom error handling
-  rescue_from(StandardError) do |exception|
-    ErrorNotifier.notify(exception)
-    raise # Re-raise to trigger retry
-  end
 
   def perform(order_id)
     order = Order.find(order_id)
@@ -133,9 +134,7 @@ class UrgentNotificationJob < ApplicationJob
 
   # Lower number = higher priority
   # Default is 0
-  def priority
-    -10
-  end
+  queue_with_priority -10
 
   def perform(notification_id)
     # Process urgent notification
@@ -211,8 +210,13 @@ RSpec.describe SendWelcomeEmailJob, type: :job do
   end
 
   describe 'retry behavior' do
-    it 'retries on PaymentGatewayError' do
-      expect(described_class).to have_retry_on(PaymentGatewayError)
+    # Belongs in spec/jobs/process_payment_job_spec.rb
+    it 're-enqueues on PaymentGatewayError' do
+      order = create(:order)
+      allow_any_instance_of(PaymentService).to receive(:charge).and_raise(PaymentGatewayError)
+
+      expect { ProcessPaymentJob.perform_now(order.id) }
+        .to have_enqueued_job(ProcessPaymentJob).with(order.id)
     end
   end
 end
@@ -229,7 +233,7 @@ end
 # In specs
 it 'processes all jobs' do
   perform_enqueued_jobs do
-    UserSignupService.call(user_params)
+    post registrations_path, params: { user: user_params }  # the controller enqueues, not the service
   end
   expect(user.reload.welcome_email_sent?).to be true
 end
@@ -289,8 +293,8 @@ SolidQueue::Job.where('finished_at < ?', 1.week.ago).delete_all
 | `perform_in(5.minutes, args)` | `set(wait: 5.minutes).perform_later(args)` |
 | `sidekiq_options queue: 'critical'` | `queue_as :critical` |
 | `sidekiq_retry_in` | `retry_on` with `wait:` |
-| `Sidekiq::Client.push_bulk(...)` | `ActiveJob::Base.perform_all_later(*jobs)` |
-| `sidekiq_throttle concurrency: { limit: N }` | Dedicated queue with `threads: N` in `solid_queue.yml` |
+| `Sidekiq::Client.push_bulk(...)` | `ActiveJob.perform_all_later(*jobs)` |
+| `sidekiq_throttle concurrency: { limit: N }` | Dedicated queue with `threads: N` in `config/queue.yml` |
 
 ## Related Skills
 

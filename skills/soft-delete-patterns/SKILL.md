@@ -39,7 +39,7 @@ Soft Delete Implementation:
 - [ ] Step 1: Add discard gem
 - [ ] Step 2: Migration — add discarded_at column
 - [ ] Step 3: Include Discard::Model in model
-- [ ] Step 4: Update default scope (only kept records)
+- [ ] Step 4: Add `.kept` to queries (Discard adds no default scope)
 - [ ] Step 5: Update Pundit policy (discarded records off-limits)
 - [ ] Step 6: Controller — discard instead of destroy
 - [ ] Step 7: Handle cascade (discard associations)
@@ -71,12 +71,11 @@ end
 class Order < ApplicationRecord
   include Discard::Model
 
-  # default_scope { kept } is set automatically by Discard
-  # Override if you need a different default:
+  # Discard adds no default_scope: query with Order.kept
   # self.discard_column = :deleted_at  (if column name differs)
 
   belongs_to :user
-  has_many   :order_items, dependent: :destroy
+  has_many   :order_items, dependent: :restrict_with_exception  # never hard-delete children (Step 7)
 
   validates :amount_cents, presence: true, numericality: { greater_than: 0 }
 end
@@ -86,7 +85,7 @@ end
 
 ```ruby
 # Scopes
-Order.kept       # WHERE discarded_at IS NULL  (default)
+Order.kept       # WHERE discarded_at IS NULL
 Order.discarded  # WHERE discarded_at IS NOT NULL
 Order.with_discarded  # No filter — all records
 
@@ -99,23 +98,25 @@ order.discarded?     # true if discarded_at is set
 order.kept?          # true if discarded_at is nil
 ```
 
-## Step 4: Default Scope Behavior
+## Step 4: Scoping Queries to Kept Records
 
-Discard sets `default_scope { kept }`. This means:
+Discard does not add a `default_scope`, so discarded records appear until you filter them:
 
 ```ruby
-Order.all          # → only kept orders (WHERE discarded_at IS NULL)
-Order.find(id)     # → raises RecordNotFound if discarded
-Order.discarded    # → only discarded orders
-Order.with_discarded  # → all records regardless of state
+Order.all            # → all orders, discarded included
+Order.kept           # → only kept orders (WHERE discarded_at IS NULL)
+Order.kept.find(id)  # → raises RecordNotFound if discarded
+Order.discarded      # → only discarded orders
 ```
 
-**Important — associations follow the default scope:**
+Do not add `default_scope { kept }` yourself: `Order.discarded` would then return nothing.
+
+**Important — associations need the scope too:**
 
 ```ruby
-user.orders          # → only kept orders
+user.orders            # → includes discarded orders
+user.orders.kept       # → only kept orders
 user.orders.discarded  # → only discarded orders belonging to user
-Order.with_discarded.find(id)  # → find including discarded
 ```
 
 ## Step 5: Pundit Policy
@@ -150,7 +151,7 @@ end
 # app/controllers/orders_controller.rb
 class OrdersController < ApplicationController
   def destroy
-    @order = Order.find(params[:id])
+    @order = Order.kept.find(params[:id])
     authorize @order
 
     result = Orders::DiscardService.call(order: @order, discarded_by: current_user)
@@ -192,7 +193,7 @@ module Orders
       ActiveRecord::Base.transaction do
         order.discard!
         # Cascade to associations (see Step 7)
-        order.order_items.each(&:discard!)
+        order.order_items.kept.each(&:discard!)
 
         # Audit log (optional)
         AuditLog.create!(
@@ -204,7 +205,7 @@ module Orders
       end
 
       Success(order)
-    rescue ActiveRecord::RecordInvalid => e
+    rescue ActiveRecord::RecordInvalid, Discard::RecordNotDiscarded => e
       Failure(e.message)
     end
 
@@ -217,7 +218,7 @@ end
 
 ## Step 7: Cascade Soft Deletes
 
-Discard does NOT cascade automatically. Handle explicitly in the service:
+Discard does NOT cascade automatically. Handle explicitly in the service. Each cascaded model (here `OrderItem`) also needs its own `discarded_at` column and `include Discard::Model`:
 
 ```ruby
 # ❌ WRONG — dependent: :destroy hard-deletes associated records
@@ -227,7 +228,7 @@ has_many :order_items, dependent: :destroy
 class Order < ApplicationRecord
   include Discard::Model
 
-  has_many :order_items
+  has_many :order_items, dependent: :restrict_with_exception
 
   # Option A: Cascade in service (preferred — explicit, follows project no-callback rule)
   # See DiscardService above
@@ -266,9 +267,9 @@ RSpec.describe Order, type: :model do
       expect(Order.kept).to include(order)
     end
 
-    it "is excluded from default scope after discard" do
+    it "is excluded from the kept scope after discard" do
       order.discard
-      expect(Order.all).not_to include(order)
+      expect(Order.kept).not_to include(order)
       expect(Order.discarded).to include(order)
       expect(Order.with_discarded).to include(order)
     end
@@ -277,7 +278,7 @@ RSpec.describe Order, type: :model do
       order.discard
       order.undiscard
       expect(order).to be_kept
-      expect(Order.all).to include(order)
+      expect(Order.kept).to include(order)
     end
   end
 end
@@ -327,8 +328,10 @@ module Users
           discarded_at: Time.current
         )
         # Hard delete sensitive associated data
-        user.payment_methods.delete_all
-        user.sessions.delete_all
+        # On the model, not the association: user.sessions.delete_all only sets user_id to NULL
+        # unless the has_many declares dependent: :destroy or :delete_all
+        PaymentMethod.where(user_id: user.id).delete_all
+        Session.where(user_id: user.id).delete_all
       end
 
       Success(user)
@@ -346,7 +349,7 @@ end
 ## Anti-Patterns to Avoid
 
 1. **Using Paranoia** — overrides `destroy` globally, causes unexpected behavior with `dependent: :destroy`
-2. **`default_scope` without `with_discarded`** — forgetting to use `with_discarded` when querying admin interfaces causes "record not found" on discarded records
+2. **Forgetting `.kept`** — Discard adds no default scope, so an index, lookup or association query without `.kept` shows discarded records
 3. **Automatic cascade via `dependent: :destroy`** — hard-deletes children; use explicit cascade in service
 4. **Soft-deleting without audit trail** — add `discarded_by_id` column or an audit log for compliance
 5. **Pundit policies ignoring `discarded?`** — a discarded record's policy must check `record.kept?`

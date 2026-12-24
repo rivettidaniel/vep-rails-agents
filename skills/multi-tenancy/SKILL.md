@@ -203,6 +203,7 @@ Do not use `default_scope` for tenancy. See Anti-Patterns.
 ```ruby
 # app/models/current.rb
 class Current < ActiveSupport::CurrentAttributes
+  # Rails 8 auth generator: keep its `attribute :session` and delegated `user`, add only :account
   attribute :user, :account
 end
 
@@ -210,7 +211,7 @@ end
 class ApplicationController < ActionController::Base
   include Pundit::Authorization
 
-  before_action :authenticate_user!
+  before_action :authenticate_user! # Devise. Rails 8 generator: `include Authentication` instead
   before_action :set_current_attributes
 
   helper_method :current_account
@@ -222,7 +223,7 @@ class ApplicationController < ActionController::Base
   end
 
   def set_current_attributes
-    Current.user    = current_user
+    Current.user    = current_user # drop this line with the Rails 8 generator (it comes from Current.session)
     Current.account = current_account
   end
 end
@@ -232,11 +233,11 @@ The account comes from the authenticated user. If users can belong to several ac
 
 ```ruby
 def current_account
-  @current_account ||= current_user.accounts.find_by!(slug: request.subdomain)
+  @current_account ||= current_user&.accounts&.find_by!(slug: request.subdomain)
 end
 ```
 
-`find_by!` on the user's own accounts returns 404 for an account the user is not a member of.
+`find_by!` on the user's own accounts returns 404 for an account the user is not a member of. In this setup there is no single `user.account_id`: the Step 6 policies must compare against the resolved account (pass user and account through `pundit_user`).
 
 `Current.account` is for cross-cutting concerns that cannot take an argument: log tags, audit records, view helpers. It is not how services find the tenant (Step 7).
 
@@ -291,7 +292,7 @@ end
 @project = current_account.projects.build(project_params)
 ```
 
-Nested resources follow the chain from the account: `current_account.projects.find(params[:project_id]).tasks.find(params[:id])`.
+Nested resources follow the chain from the account: `current_account.projects.find(params[:project_id]).tasks.find(params[:id])`. When building, set the account too, because the chain only sets `project_id`: `project.tasks.build(task_params.merge(account: current_account))`.
 
 ## Step 6: Pundit
 
@@ -302,7 +303,7 @@ class ProjectPolicy < ApplicationPolicy
   def index?   = user.present?
   def show?    = same_account?
   def create?  = same_account?
-  def update?  = same_account? && (user&.admin? || record.owner_id == user&.id)
+  def update?  = same_account?
   def destroy? = same_account? && user&.admin?
 
   class Scope < ApplicationPolicy::Scope
@@ -397,13 +398,15 @@ end
 
 ## Step 8: Jobs and Mailers
 
-`Current` is reset between jobs, so a job never inherits the request's tenant. Pass the account (or a record that knows its account) as an argument.
+`Current` is reset between jobs, so a job never inherits the request's tenant. Pass the account id (or the id of a record that knows its account) as an argument.
 
 ```ruby
 class Accounts::WeeklyDigestJob < ApplicationJob
   queue_as :default
 
-  def perform(account)
+  def perform(account_id)
+    account = Account.find(account_id)
+
     Current.set(account: account) do
       account.users.find_each do |user|
         DigestMailer.weekly(user).deliver_now
@@ -413,7 +416,7 @@ class Accounts::WeeklyDigestJob < ApplicationJob
 end
 
 # Enqueue from the controller, with the tenant explicit
-Accounts::WeeklyDigestJob.perform_later(current_account)
+Accounts::WeeklyDigestJob.perform_later(current_account.id)
 ```
 
 `Current.set` with a block restores the previous value afterwards, so the tenant cannot leak into the next job on the same thread.
@@ -423,7 +426,7 @@ A scheduled job that covers every tenant enqueues one job per account instead of
 ```ruby
 class WeeklyDigestSchedulerJob < ApplicationJob
   def perform
-    Account.find_each { |account| Accounts::WeeklyDigestJob.perform_later(account) }
+    Account.find_each { |account| Accounts::WeeklyDigestJob.perform_later(account.id) }
   end
 end
 ```
@@ -458,7 +461,7 @@ end
 
 ## Anti-Patterns to Avoid
 
-1. **`default_scope { where(account: Current.account) }`** — hides the rule, returns every row when `Current.account` is nil (jobs, console), and needs `unscoped` to escape, which also drops other scopes
+1. **`default_scope { where(account: Current.account) }`** — hides the rule, silently returns nothing when `Current.account` is nil (jobs, console), returns every tenant's rows if written as `where(...) if Current.account`, and needs `unscoped` to escape, which also drops other scopes
 2. **`Model.find(params[:id])` on a tenant-owned model** — the classic IDOR; start from `current_account`
 3. **Permitting `account_id` in strong params** — the client chooses the tenant
 4. **Uniqueness without `scope: :account_id`** — one customer's data blocks another's, and the error message leaks that the value exists

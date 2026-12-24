@@ -143,7 +143,7 @@ Always included. One `@tdd_red_agent` task per independent test file. Common tas
 - Component specs (if ViewComponents used)
 
 **Wave 2 — Foundation (parallel=true)**
-Migrations first, then models: give each model task a `depends_on` with its migration. Models can run in parallel with each other if they have no cross-references.
+Migrations first, then models: one `@migration_agent` task creates all the migrations of the wave (parallel agents would overwrite `db/schema.rb`), and each model task has a `depends_on` with it. Models can run in parallel with each other if they have no cross-references.
 - `@migration_agent` (skills: `database-migrations`)
 - `@model_agent` (skills: `rails-model-generator`, `rails-concern`)
 

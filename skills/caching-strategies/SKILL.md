@@ -17,9 +17,7 @@ Rails provides multiple caching layers:
 
 **⚠️ IMPORTANT - Cache Invalidation Philosophy:**
 
-This skill shows the **standard Rails pattern** using `after_commit` callbacks for cache invalidation.
-
-However, **this project's philosophy** recommends:
+Many Rails apps invalidate caches in `after_commit` callbacks. **This project does not:**
 - ❌ NO callbacks for cache invalidation - it's a side effect
 - ✅ Invalidate caches explicitly from controllers after successful save
 - Helper methods in models, called from controllers
@@ -28,7 +26,6 @@ However, **this project's philosophy** recommends:
 Choose based on complexity:
 - **1-2 side effects**: Call explicitly from controller
 - **3+ side effects**: Use ApplicationEvent.dispatch()
-- General Rails pattern: Can use callbacks (shown in examples below)
 
 ## Quick Start
 
@@ -84,7 +81,7 @@ Rails generates cache keys from:
 
 ```ruby
 # Generated key example:
-# views/events/123-20240115120000000000/abc123digest
+# views/events/show:abc123digest/events/123   (updated_at is stored as the entry's version, not in the key)
 ```
 
 ### Custom Cache Keys
@@ -146,6 +143,9 @@ class EventVendor < ApplicationRecord
   belongs_to :event, touch: true
   belongs_to :vendor
 end
+
+# Editing a Vendor does not touch its events, so the outer cache stays stale.
+# In VendorsController#update, after saving: @vendor.events.touch_all
 ```
 
 ## Collection Caching
@@ -272,7 +272,7 @@ Rails.cache.fetch("key", expires_in: 1.hour) { ... }
 
 ```ruby
 # Cache key includes timestamp, auto-expires when model changes
-cache_key = "event/#{event.id}-#{event.updated_at.to_i}"
+cache_key = event.cache_key_with_version  # microseconds; updated_at.to_i misses updates in the same second
 Rails.cache.fetch(cache_key) { ... }
 ```
 
@@ -306,9 +306,11 @@ end
 # ✅ GOOD: Helper method in model (no callback)
 class Event < ApplicationRecord
   # Helper method (called explicitly from controller)
+  # Exact keys: delete_matched raises NotImplementedError on Solid Cache
   def invalidate_caches
     Rails.cache.delete("featured_events")
-    Rails.cache.delete_matched("dashboard/#{account_id}/*")
+    Rails.cache.delete("dashboard_stats/#{account_id}")
+    Rails.cache.delete("dashboard/#{account_id}/upcoming/5")
   end
 end
 
@@ -325,36 +327,37 @@ class EventsController < ApplicationController
 end
 ```
 
-#### ✅ Alternative: Service with Invalidation
+#### ✅ Alternative: Service, with Invalidation in the Controller
 
 ```ruby
-# ✅ GOOD: Service handles operation + cache invalidation
-class Events::UpdateService
-  include Dry::Monads[:result]
+# ✅ GOOD: Service only changes data
+module Events
+  class UpdateService < ApplicationService
+    def initialize(event:, params:)
+      @event  = event
+      @params = params
+    end
 
-  def call(event, params)
-    event.update!(params)
-    invalidate_related_caches(event)  # ✅ Explicit
-    Success(event)
-  rescue ActiveRecord::RecordInvalid => e
-    Failure(e.record.errors.full_messages.join(", "))
-  end
+    def call
+      event.update!(params)
+      Success(event)
+    rescue ActiveRecord::RecordInvalid => e
+      Failure(e.record.errors.full_messages.join(", "))
+    end
 
-  private
+    private
 
-  def invalidate_related_caches(event)
-    Rails.cache.delete("event_count/#{event.account_id}")
-    Rails.cache.delete("featured_events")
-    DashboardStatsService.new.invalidate(account: event.account)
+    attr_reader :event, :params
   end
 end
 
-# Controller calls service
+# Controller calls service, then invalidates
 class EventsController < ApplicationController
   def update
-    result = Events::UpdateService.new.call(@event, event_params)
+    result = Events::UpdateService.call(event: @event, params: event_params)
 
     if result.success?
+      result.value!.invalidate_caches  # ✅ Explicit side effect
       redirect_to result.value!
     else
       flash.now[:alert] = result.failure
@@ -381,15 +384,17 @@ class EventsController < ApplicationController
 end
 
 # app/events/event_events.rb
-ApplicationEvent.on(:event_updated) { |event| event.invalidate_caches }
-ApplicationEvent.on(:event_updated) { |event| event.broadcast_update }
-ApplicationEvent.on(:event_updated) { |event| EventMailer.updated(event).deliver_later }
+module EventEvents # Zeitwerk requires the constant that matches the file name
+  ApplicationEvent.on(:event_updated) { |event| event.invalidate_caches }
+  ApplicationEvent.on(:event_updated) { |event| event.broadcast_update }
+  ApplicationEvent.on(:event_updated) { |event| EventMailer.updated(event).deliver_later }
+end
 ```
 
 ### Pattern-Based Deletion
 
 ```ruby
-# Delete all keys matching pattern (Redis only)
+# Delete all keys matching pattern (Redis; Solid Cache raises NotImplementedError)
 Rails.cache.delete_matched("dashboard/*")
 
 # For Solid Cache / Memory Store, use namespaced keys
@@ -433,11 +438,12 @@ class Api::EventsController < Api::BaseController
   def show
     @event = Event.find(params[:id])
 
-    # Public caching (CDN can cache)
-    expires_in 1.hour, public: true
+    # Pick one: a second expires_in overwrites the first
+    # Private caching (browser only), the default. Use it for anything behind authentication
+    expires_in 15.minutes
 
-    # Private caching (browser only)
-    expires_in 15.minutes, private: true
+    # Public caching (CDN can cache), only if everyone may see the response:
+    # expires_in 1.hour, public: true
 
     render json: @event
   end
@@ -449,9 +455,9 @@ end
 ### Instance Variable Memoization
 
 ```ruby
-class EventPresenter < BasePresenter
+class EventPresenter < ApplicationPresenter
   def vendor_count
-    @vendor_count ||= event.vendors.count
+    @vendor_count ||= vendors.count
   end
 
   def total_cost
@@ -461,7 +467,7 @@ class EventPresenter < BasePresenter
   private
 
   def calculate_total_cost
-    event.event_vendors.sum(:amount_cents)
+    event_vendors.sum(:amount_cents)
   end
 end
 ```
@@ -470,10 +476,10 @@ end
 
 ```ruby
 class Current < ActiveSupport::CurrentAttributes
-  attribute :dashboard_stats
+  attribute :account, :dashboard_stats
 
   def dashboard_stats
-    super || self.dashboard_stats = DashboardStatsQuery.new(user: user).call
+    super || self.dashboard_stats = DashboardStatsService.new.call(account: account)
   end
 end
 ```
@@ -485,6 +491,7 @@ end
 ```ruby
 # Migration
 add_column :events, :vendors_count, :integer, default: 0, null: false
+# Existing rows start at 0. Backfill in db/data/: Event.find_each { |e| Event.reset_counters(e.id, :vendors) }
 
 # Model
 class Vendor < ApplicationRecord
@@ -545,11 +552,15 @@ end
 # spec/rails_helper.rb
 RSpec.configure do |config|
   config.around(:each, :caching) do |example|
-    caching = ActionController::Base.perform_caching
+    # config/environments/test.rb uses :null_store, which never stores anything
+    perform, store, rails_cache = ActionController::Base.perform_caching, ActionController::Base.cache_store, Rails.cache
     ActionController::Base.perform_caching = true
-    Rails.cache.clear
+    ActionController::Base.cache_store = Rails.cache = ActiveSupport::Cache::MemoryStore.new
     example.run
-    ActionController::Base.perform_caching = caching
+  ensure
+    ActionController::Base.perform_caching = perform
+    ActionController::Base.cache_store = store
+    Rails.cache = rails_cache
   end
 end
 ```
@@ -557,7 +568,7 @@ end
 ### Testing Cached Views
 
 ```ruby
-RSpec.describe "Events", type: :request, :caching do
+RSpec.describe "Events", :caching, type: :request do
   it "caches the event show page" do
     event = create(:event)
 
@@ -578,7 +589,7 @@ end
 ### Testing Cache Invalidation
 
 ```ruby
-RSpec.describe DashboardStatsService do
+RSpec.describe DashboardStatsService, :caching do
   describe "#invalidate" do
     it "clears the cache" do
       account = create(:account)
@@ -586,6 +597,7 @@ RSpec.describe DashboardStatsService do
 
       # Prime cache
       service.call(account: account)
+      expect(Rails.cache.exist?("dashboard_stats/#{account.id}")).to be true
 
       # Invalidate
       service.invalidate(account: account)

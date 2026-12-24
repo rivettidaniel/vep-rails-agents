@@ -18,6 +18,8 @@ Rails I18n provides internationalization support:
 ## Quick Start
 
 ```ruby
+# Gemfile: gem "rails-i18n"  # month names, date formats, plural rules and error messages per locale
+
 # config/application.rb
 config.i18n.default_locale = :en
 config.i18n.available_locales = [:en, :fr, :de]
@@ -112,6 +114,8 @@ en:
       title: Events
       new_event: New Event
       no_events: No events found
+      welcome: "Welcome, %{name}"
+      intro_html: "Read more %{link}"
       filters:
         all: All
         upcoming: Upcoming
@@ -177,15 +181,15 @@ en:
       loading: Loading...
       no_results: No results found
       not_specified: Not specified
-    date:
-      formats:
-        default: "%B %d, %Y"
-        short: "%b %d"
-        long: "%A, %B %d, %Y"
-    time:
-      formats:
-        default: "%B %d, %Y %H:%M"
-        short: "%b %d, %H:%M"
+  date:
+    formats:
+      default: "%B %d, %Y"
+      short: "%b %d"
+      long: "%A, %B %d, %Y"
+  time:
+    formats:
+      default: "%B %d, %Y %H:%M"
+      short: "%b %d, %H:%M"
 ```
 
 ## Usage Patterns
@@ -248,7 +252,7 @@ end
 ### In Presenters
 
 ```ruby
-class EventPresenter < BasePresenter
+class EventPresenter < ApplicationPresenter
   def status_badge
     tag.span(
       status_text,
@@ -409,7 +413,7 @@ class ApplicationController < ActionController::Base
   private
 
   def switch_locale(&action)
-    locale = params[:locale] || I18n.default_locale
+    locale = params[:locale].presence_in(I18n.available_locales.map(&:to_s)) || I18n.default_locale
     I18n.with_locale(locale, &action)
   end
 
@@ -433,7 +437,8 @@ class ApplicationController < ActionController::Base
   end
 
   def extract_locale_from_header
-    request.env['HTTP_ACCEPT_LANGUAGE']&.scan(/^[a-z]{2}/)&.first
+    request.env["HTTP_ACCEPT_LANGUAGE"].to_s[/\A[a-z]{2}/]
+           .presence_in(I18n.available_locales.map(&:to_s))
   end
 end
 ```

@@ -20,11 +20,13 @@ it { is_expected.to validate_presence_of(:name) }
 validates :email, uniqueness: true
 validates :email, uniqueness: { case_sensitive: false }
 validates :slug, uniqueness: { scope: :organization_id }
-validates :email, uniqueness: { conditions: -> { where(deleted_at: nil) } }
+validates :email, uniqueness: { conditions: -> { where(discarded_at: nil) } }
 ```
 
 **Spec:**
 ```ruby
+subject { build(:user) }  # the matcher saves this record; NOT NULL columns must be filled
+
 it { is_expected.to validate_uniqueness_of(:email).case_insensitive }
 it { is_expected.to validate_uniqueness_of(:slug).scoped_to(:organization_id) }
 ```
@@ -207,7 +209,9 @@ Always pair validations with database constraints:
 
 ```ruby
 # Migration
-add_column :users, :email, :string, null: false
+add_column :users, :email, :string            # nullable first: existing rows have no value
+# backfill existing rows, then (separate migration):
+change_column_null :users, :email, false
 add_index :users, :email, unique: true
 add_check_constraint :users, 'age >= 0', name: 'age_non_negative'
 

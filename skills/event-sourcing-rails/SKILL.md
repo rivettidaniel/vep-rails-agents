@@ -63,8 +63,8 @@ Event Sourcing Implementation Progress:
 
 ```ruby
 # Gemfile
-gem "rails_event_store", "~> 2.15"
-gem "aggregate_root",    "~> 2.15"
+gem "rails_event_store", "~> 3.0"
+gem "aggregate_root",    "~> 3.0"
 ```
 
 ```bash
@@ -79,28 +79,27 @@ This creates the `event_store_events` and `event_store_events_in_streams` tables
 
 ```ruby
 # config/initializers/event_store.rb
-module MyApp
-  EventStore = RailsEventStore::Client.new
+# to_prepare: app/ classes cannot be autoloaded while initializers run
+Rails.application.config.to_prepare do
+  # Accessible as Rails.configuration.event_store
+  event_store = Rails.configuration.event_store = RailsEventStore::Client.new
 
   # Register all subscribers here
-  EventStore.subscribe(
+  event_store.subscribe(
     Orders::UpdateBalanceProjectionSubscriber.new,
     to: [Orders::OrderCreated, Orders::OrderPaid, Orders::OrderCancelled]
   )
 
-  EventStore.subscribe(
+  event_store.subscribe(
     Orders::SendConfirmationEmailSubscriber.new,
     to: [Orders::OrderPaid]
   )
 
-  EventStore.subscribe(
+  event_store.subscribe(
     Payments::FraudDetectionSubscriber.new,
     to: [Orders::OrderCreated, Payments::PaymentProcessed]
   )
 end
-
-# Make client accessible from Rails.configuration
-Rails.application.config.event_store = MyApp::EventStore
 ```
 
 ## Step 3: Domain Events
@@ -108,7 +107,7 @@ Rails.application.config.event_store = MyApp::EventStore
 ```ruby
 # app/events/orders/order_created.rb
 module Orders
-  class OrderCreated < RailsEventStore::Event
+  class OrderCreated < RubyEventStore::Event
     # data schema (documentation — RES doesn't enforce schema by default)
     # {
     #   order_id:   String (UUID),
@@ -122,28 +121,28 @@ end
 
 # app/events/orders/order_paid.rb
 module Orders
-  class OrderPaid < RailsEventStore::Event
+  class OrderPaid < RubyEventStore::Event
     # data: { order_id:, payment_method:, amount:, paid_at: }
   end
 end
 
 # app/events/orders/order_cancelled.rb
 module Orders
-  class OrderCancelled < RailsEventStore::Event
+  class OrderCancelled < RubyEventStore::Event
     # data: { order_id:, reason:, cancelled_at: }
   end
 end
 
 # app/events/ledger/deposit_recorded.rb
 module Ledger
-  class DepositRecorded < RailsEventStore::Event
+  class DepositRecorded < RubyEventStore::Event
     # data: { event_id:, user_id:, amount:, reference_id:, recorded_at: }
   end
 end
 
 # app/events/ledger/withdrawal_recorded.rb
 module Ledger
-  class WithdrawalRecorded < RailsEventStore::Event
+  class WithdrawalRecorded < RubyEventStore::Event
     # data: { event_id:, user_id:, amount:, reference_id:, recorded_at: }
   end
 end
@@ -194,7 +193,7 @@ class Order
   end
 
   def cancel(reason:)
-    raise InvalidTransition, "Cannot cancel a #{status} order" if status == :cancelled
+    raise InvalidTransition, "Cannot cancel a #{status} order" unless %i[pending paid].include?(status)
 
     apply Orders::OrderCancelled.new(data: {
       order_id:     id,
@@ -337,7 +336,7 @@ module Orders
   class UpdateBalanceProjectionSubscriber
     # Called synchronously after event is stored
     def call(event)
-      RefreshBalanceSummaryJob.perform_later(event.data[:user_id])
+      RefreshBalanceSummaryJob.perform_later
     end
   end
 end
@@ -395,8 +394,8 @@ RSpec.describe LedgerAccount do
     it "applies DepositRecorded event" do
       account.record_deposit(user_id: user_id, amount: 10_000, reference_id: "ref_1")
 
-      expect(account.unpublished_events.last).to be_a(Ledger::DepositRecorded)
-      expect(account.unpublished_events.last.data[:amount]).to eq(10_000)
+      expect(account.unpublished_events.to_a.last).to be_a(Ledger::DepositRecorded)
+      expect(account.unpublished_events.to_a.last.data[:amount]).to eq(10_000)
     end
 
     it "increases balance" do

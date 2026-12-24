@@ -116,8 +116,7 @@ module Outbox
     def call
       # Row locks last only as long as the transaction that takes them
       OutboxMessage.transaction do
-        OutboxMessage.pending
-                     .order(:created_at)
+        OutboxMessage.publishable  # pending and due, oldest first
                      .limit(BATCH_SIZE)
                      .lock("FOR UPDATE SKIP LOCKED")
                      .each { |msg| publish(msg) }
@@ -129,11 +128,10 @@ module Outbox
     private
 
     def publish(msg)
-      EventBus.publish(msg.event_type, msg.payload)
+      EventBus.publish(msg.event_type, msg.payload.merge("aggregate_id" => msg.aggregate_id))
       msg.update!(status: :published, published_at: Time.current)
     rescue StandardError => e
-      msg.increment!(:attempts)
-      msg.update!(status: :failed, last_error: e.message) if msg.attempts >= 3
+      msg.retry_later!(e)  # growing delay, never gives up: an outage must not lose events
       # No re-raise: it would roll back the batch, including messages already sent
     end
   end
@@ -159,7 +157,7 @@ end
 
 ## Boundaries
 
-- ✅ **Always:** Write outbox entry inside the domain transaction, use `SKIP LOCKED`, keep relay thin, never delete published messages
+- ✅ **Always:** Write outbox entry inside the domain transaction, use `SKIP LOCKED`, keep relay thin, retry failed messages with a growing delay, never delete published messages
 - ⚠️ **Ask first:** Before changing the event schema (downstream consumers depend on payload shape), before switching relay transport (Kafka vs webhook vs ActionCable)
 - 🚫 **Never:** Write to outbox outside a transaction, delete published messages, put publishing logic in models or callbacks
 

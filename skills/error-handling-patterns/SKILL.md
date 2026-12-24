@@ -58,7 +58,8 @@ class AppError < StandardError
   end
 end
 
-# Domain errors — raise these from services or controllers
+# Domain errors — raise these from services or controllers.
+# One file each, or Zeitwerk cannot autoload them: app/errors/not_found_error.rb, unauthorized_error.rb, ...
 class NotFoundError      < AppError
   def initialize(resource = "Resource")
     super("#{resource} not found", code: :not_found, status: :not_found)
@@ -113,6 +114,8 @@ class ApplicationController < ActionController::Base
   end
 
   def render_not_found(error)
+    raise error if request.format.html?  # exceptions_app renders the 404 page
+
     respond_with_error(:not_found, :not_found, "Resource not found")
   end
 
@@ -156,7 +159,10 @@ module ErrorResponder
   end
 
   def report_error(error)
-    Sentry.capture_exception(error, extra: { user_id: current_user&.id }) if defined?(Sentry)
+    return unless defined?(Sentry)
+
+    # AppError is in excluded_exceptions; the hint lets this explicit report through
+    Sentry.capture_exception(error, extra: { user_id: current_user&.id }, hint: { ignore_exclusions: true })
   end
 end
 ```
@@ -204,10 +210,11 @@ Map `Failure` codes from service objects to HTTP responses in controllers:
 # app/controllers/orders_controller.rb
 class OrdersController < ApplicationController
   def create
+    authorize Order
     result = Orders::CreateService.call(user: current_user, params: order_params)
 
     if result.success?
-      render json: result.value!, status: :created
+      render json: OrderSerializer.render(result.value!), status: :created
     else
       # Map Failure codes to HTTP statuses
       handle_service_failure(result)
@@ -248,6 +255,7 @@ def handle_service_failure(result)
                  when :validation  then [:unprocessable_entity, :validation_error]
                  when :payment     then [:payment_required, :payment_failed]
                  when :unauthorized then [:forbidden, :forbidden]
+                 when :external_service then [:bad_gateway, :external_service_error]
                  else                   [:unprocessable_entity, :service_error]
                  end
 
@@ -288,6 +296,8 @@ end
 
 ```ruby
 RSpec.describe "OrdersController", type: :request do
+  include Dry::Monads[:result]  # Failure() in the spec
+
   describe "POST /orders" do
     context "when service returns not_found failure" do
       before do
@@ -296,12 +306,12 @@ RSpec.describe "OrdersController", type: :request do
       end
 
       it "returns 404" do
-        post orders_path, params: { order: valid_params }, headers: auth_headers
+        post orders_path, params: { order: valid_params }, headers: auth_headers, as: :json
         expect(response).to have_http_status(:not_found)
       end
 
       it "returns standard error JSON" do
-        post orders_path, params: { order: valid_params }, headers: auth_headers
+        post orders_path, params: { order: valid_params }, headers: auth_headers, as: :json
         expect(response.parsed_body.dig("error", "code")).to eq("not_found")
       end
     end
@@ -310,7 +320,7 @@ RSpec.describe "OrdersController", type: :request do
       before { allow(Order).to receive(:find).and_raise(ActiveRecord::RecordNotFound) }
 
       it "returns 404" do
-        get order_path(0), headers: auth_headers
+        get order_path(0), headers: auth_headers, as: :json
         expect(response).to have_http_status(:not_found)
       end
     end
@@ -330,7 +340,7 @@ match "/422", to: "errors#unprocessable", via: :all
 match "/500", to: "errors#internal",    via: :all
 
 # app/controllers/errors_controller.rb
-class ErrorsController < ApplicationController
+class ErrorsController < ActionController::Base  # not ApplicationController: its auth callbacks would break error pages
   def not_found
     render status: :not_found
   end
@@ -363,7 +373,7 @@ module Auth
     def self.call(failure)
       type    = failure.is_a?(Array) ? failure.first : failure
       mapping = FAILURE_MAP.fetch(type, { status: :unprocessable_entity, code: :service_error })
-      { status: mapping[:status], payload: { success: false, error: mapping[:code] } }
+      { status: mapping[:status], payload: { error: { code: mapping[:code], message: I18n.t("errors.#{mapping[:code]}") } } }
     end
   end
 end
@@ -371,7 +381,7 @@ end
 # Controller
 result = Auth::JwtAuthenticator.build.call(token:, locale:)
 if result.success?
-  render json: { user: result.value! }, status: :ok
+  render json: { user: UserSerializer.render_as_hash(result.value![:user]) }, status: :ok
 else
   resp = Auth::ErrorsHandler.call(result.failure)
   render json: resp[:payload], status: resp[:status]

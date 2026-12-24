@@ -62,7 +62,7 @@ Success:
 
 Failure:
 - failure?: true
-- failure: String (error message)
+- failure: String (error message). If the charge fails, `{ message:, order_id: }`: the order stays pending
 
 ### Dependencies
 - inventory_service: Checks product availability
@@ -72,7 +72,7 @@ Failure:
 - Creates Order and OrderItem records
 - Decrements inventory
 - Charges payment method
-- Sends confirmation email (async)
+- None beyond these: the controller sends the confirmation email after success
 ```
 
 ## Step 2: Service Spec
@@ -85,15 +85,13 @@ Location: `spec/services/orders/create_service_spec.rb`
 require 'rails_helper'
 
 RSpec.describe Orders::CreateService do
-  subject(:service) { described_class.new(dependencies) }
-
   let(:dependencies) { {} }
   let(:user) { create(:user) }
   let(:product) { create(:product, inventory_count: 10) }
   let(:items) { [{ product_id: product.id, quantity: 2 }] }
 
   describe '#call' do
-    subject(:result) { service.call(user: user, items: items) }
+    subject(:result) { described_class.call(user: user, items: items, **dependencies) }
 
     context 'with valid inputs' do
       it 'returns success' do
@@ -133,6 +131,18 @@ RSpec.describe Orders::CreateService do
         expect { result }.not_to change(Order, :count)
       end
     end
+
+    context 'when the charge fails' do
+      let(:gateway) { instance_double(PaymentGateway) }
+      let(:dependencies) { { payment_method_id: 1, payment_gateway: gateway } }
+
+      before { allow(gateway).to receive(:charge).and_raise(PaymentError, 'Card declined') }
+
+      it 'keeps the order pending so the payment can be retried' do
+        expect(result.failure).to eq(message: 'Card declined', order_id: Order.last.id)
+        expect(Order.last).to be_pending
+      end
+    end
   end
 end
 ```
@@ -145,32 +155,34 @@ Location: `app/services/orders/create_service.rb`
 # frozen_string_literal: true
 
 module Orders
-  class CreateService
-    include Dry::Monads[:result]
-
-    def initialize(inventory_service: InventoryService.new,
+  class CreateService < ApplicationService
+    def initialize(user:, items:, payment_method_id: nil,
+                   inventory_service: InventoryService.new,
                    payment_gateway: PaymentGateway.new)
+      @user = user
+      @items = items
+      @payment_method_id = payment_method_id
       @inventory_service = inventory_service
       @payment_gateway = payment_gateway
     end
 
-    def call(user:, items:, payment_method_id: nil)
+    def call
       return Failure('No items provided') if items.empty?
       return Failure('Insufficient inventory') unless inventory_available?(items)
 
       order = create_order(user, items)
-      process_payment(order, payment_method_id) if payment_method_id
+      return Success(order) unless payment_method_id
 
-      Success(order)
+      # The order is already saved. If the charge fails it stays pending and PayService can be
+      # called again for it: calling CreateService again would create a second order
+      PayService.call(order: order, payment_method_id: payment_method_id, payment_gateway: payment_gateway)
     rescue ActiveRecord::RecordInvalid => e
-      Failure(e.message)
-    rescue PaymentError => e
       Failure(e.message)
     end
 
     private
 
-    attr_reader :inventory_service, :payment_gateway
+    attr_reader :user, :items, :payment_method_id, :inventory_service, :payment_gateway
 
     def inventory_available?(items)
       items.all? do |item|
@@ -193,14 +205,42 @@ module Orders
         order
       end
     end
+  end
+end
+```
 
-    def process_payment(order, payment_method_id)
+Location: `app/services/orders/pay_service.rb` (first charge and retries)
+
+```ruby
+# frozen_string_literal: true
+
+module Orders
+  class PayService < ApplicationService
+    def initialize(order:, payment_method_id:, payment_gateway: PaymentGateway.new)
+      @order = order
+      @payment_method_id = payment_method_id
+      @payment_gateway = payment_gateway
+    end
+
+    def call
+      return failure('Order is not pending') unless order.pending?
+
       payment_gateway.charge(
         amount: order.total,
-        payment_method_id: payment_method_id
+        payment_method_id: payment_method_id,
+        idempotency_key: "order-#{order.id}-#{payment_method_id}" # two clicks charge once
       )
       order.update!(status: :paid)
+      Success(order)
+    rescue PaymentError => e
+      failure(e.message)
     end
+
+    private
+
+    attr_reader :order, :payment_method_id, :payment_gateway
+
+    def failure(message) = Failure({ message: message, order_id: order.id })
   end
 end
 ```
@@ -246,14 +286,15 @@ All services inherit from `ApplicationService` and use:
 ```ruby
 class OrdersController < ApplicationController
   def create
-    result = Orders::CreateService.new.call(
+    authorize Order
+    result = Orders::CreateService.call(
       user: current_user,
       items: order_params[:items],
       payment_method_id: order_params[:payment_method_id]
     )
 
     if result.success?
-      render json: result.value!, status: :created
+      render json: OrderSerializer.render(result.value!), status: :created
     else
       render json: { error: result.failure }, status: :unprocessable_entity
     end
@@ -265,11 +306,13 @@ end
 
 ```ruby
 def create
-  case Orders::CreateService.new.call(user: current_user, items: order_params[:items])
+  authorize Order
+
+  case Orders::CreateService.call(user: current_user, items: order_params[:items])
   in Dry::Monads::Success(order)
-    render json: order, status: :created
-  in Dry::Monads::Failure(error)
-    render json: { error: error }, status: :unprocessable_entity
+    render json: OrderSerializer.render(order), status: :created
+  in Dry::Monads::Failure => failure  # Failure(error) does not match array failures like [:payment, msg]
+    render json: { error: failure.failure }, status: :unprocessable_entity
   end
 end
 ```
@@ -280,7 +323,7 @@ end
 class ProcessOrderJob < ApplicationJob
   def perform(user_id, items)
     user = User.find(user_id)
-    result = Orders::CreateService.new.call(user: user, items: items)
+    result = Orders::CreateService.call(user: user, items: items)
 
     unless result.success?
       Rails.logger.error("Order failed: #{result.failure}")
@@ -296,7 +339,7 @@ end
 RSpec.describe Orders::CreateService do
   let(:inventory_service) { instance_double(InventoryService) }
   let(:payment_gateway) { instance_double(PaymentGateway) }
-  let(:service) { described_class.new(inventory_service: inventory_service, payment_gateway: payment_gateway) }
+  let(:service) { described_class.new(user: create(:user), items: [{ product_id: create(:product).id, quantity: 2 }], inventory_service: inventory_service, payment_gateway: payment_gateway) }
 
   before do
     allow(inventory_service).to receive(:available?).and_return(true)
@@ -327,7 +370,7 @@ app/services/
 
 ## Conventions
 
-1. **Naming**: `VerbNounService` (e.g., `CreateOrderService`)
+1. **Naming**: `Namespace::VerbService` (e.g., `Orders::CreateService`)
 2. **Location**: `app/services/[namespace]/[name]_service.rb`
 3. **Interface**: Single public method `#call`
 4. **Return**: Always return `Success(data)` or `Failure(error)`

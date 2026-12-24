@@ -18,7 +18,7 @@ module Namespace
       validate_input(params)
       result = perform_operation(params)
       Success(result)
-    rescue StandardError => e
+    rescue ActiveRecord::RecordInvalid => e # only expected errors; let bugs raise
       Failure(e.message)
     end
 
@@ -52,8 +52,7 @@ module Orders
         reserve_inventory(items)
       end
 
-      OrderMailer.confirmation(order).deliver_later
-      Success(order)
+      Success(order) # the controller sends OrderMailer.confirmation after success
     rescue ActiveRecord::RecordInvalid => e
       Failure(e.message)
     end
@@ -143,8 +142,7 @@ module Onboarding
     def call(user:, params:)
       Accounts::SetupService.new.call(user: user, params: params[:account])
         .bind { |_| Preferences::ConfigureService.new.call(user: user, params: params[:preferences]) }
-        .bind { |_| Notifications::WelcomeService.new.call(user: user) }
-        .bind { |_| complete_onboarding(user) }
+        .bind { |_| complete_onboarding(user) } # the controller sends the welcome email after success
     end
 
     private
@@ -167,9 +165,6 @@ def call(user:, params:)
   result = Preferences::ConfigureService.new.call(user: user, params: params[:preferences])
   return result if result.failure?
 
-  result = Notifications::WelcomeService.new.call(user: user)
-  return result if result.failure?
-
   user.update!(onboarding_completed_at: Time.current)
   Success(user)
 end
@@ -183,12 +178,10 @@ end
 class OrderService
   def initialize(
     inventory: InventoryService.new,
-    payment: PaymentService.new,
-    notifier: NotificationService.new
+    payment: PaymentService.new
   )
     @inventory = inventory
     @payment = payment
-    @notifier = notifier
   end
 end
 ```
@@ -196,7 +189,9 @@ end
 ### Testing with Mocks
 
 ```ruby
-RSpec.describe Orders::CreateService do
+RSpec.describe OrderService do
+  let(:user) { build_stubbed(:user) }
+  let(:items) { [{ product_id: 1, quantity: 2 }] }
   let(:inventory) { instance_double(InventoryService, available?: true, reserve: true) }
   let(:payment) { instance_double(PaymentService, charge: true) }
   let(:service) { described_class.new(inventory: inventory, payment: payment) }

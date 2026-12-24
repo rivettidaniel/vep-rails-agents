@@ -116,7 +116,7 @@ end
 
 **Route read-heavy queries to the replica**
 
-```ruby
+```yaml
 # config/database.yml
 production:
   primary:
@@ -124,9 +124,12 @@ production:
   replica:
     url: <%= ENV["DATABASE_REPLICA_URL"] %>
     replica: true
+```
 
+```ruby
 # app/models/application_record.rb
 class ApplicationRecord < ActiveRecord::Base
+  primary_abstract_class
   connects_to database: { writing: :primary, reading: :replica }
 end
 
@@ -181,8 +184,9 @@ RSpec.describe UserBalanceSummary do
     create(:ledger_event, user: user, kind: "deposit", amount: 10_000, status: :reconciled)
     create(:ledger_event, user: user, kind: "withdrawal", amount: 3_000, status: :reconciled)
     create(:ledger_event, user: user, kind: "deposit", amount: 500, status: :pending)  # excluded
+    # Not CONCURRENTLY: a view loaded from structure.sql starts unpopulated
     ActiveRecord::Base.connection.execute(
-      "REFRESH MATERIALIZED VIEW CONCURRENTLY user_balance_summaries"
+      "REFRESH MATERIALIZED VIEW user_balance_summaries"
     )
   end
 

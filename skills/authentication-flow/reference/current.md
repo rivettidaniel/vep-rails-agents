@@ -47,11 +47,7 @@ end
 ```ruby
 # app/controllers/concerns/authentication.rb
 def resume_session
-  if token = cookies.signed[:session_token]
-    if session = Session.find_by_token(token)
-      Current.session = session  # Sets Current.session
-    end
-  end
+  Current.session ||= find_session_by_cookie  # Sets Current.session
 end
 ```
 
@@ -77,7 +73,7 @@ end
 ```erb
 <% if Current.user %>
   Logged in as: <%= Current.user.email_address %>
-  <%= link_to "Sign out", session_path, method: :delete %>
+  <%= button_to "Sign out", session_path, method: :delete %>
 <% else %>
   <%= link_to "Sign in", new_session_path %>
 <% end %>
@@ -89,7 +85,7 @@ end
 class Post < ApplicationRecord
   belongs_to :user
 
-  before_create :set_author
+  before_validation :set_author, on: :create
 
   private
 
@@ -105,12 +101,13 @@ end
 
 ```ruby
 class NotificationMailer < ApplicationMailer
-  def alert(user, message)
+  # deliver_later runs in a job, where Current is empty: pass request_id: Current.request_id from the controller
+  def alert(user, message, request_id: nil)
     @user = user
     @message = message
-    @request_id = Current.request_id  # For logging correlation
+    @request_id = request_id  # For logging correlation
 
-    mail(to: user.email)
+    mail(to: user.email_address)
   end
 end
 ```
@@ -170,7 +167,7 @@ end
 class Current < ActiveSupport::CurrentAttributes
   attribute :session, :time_zone
 
-  # Called when session is set
+  # Called when Current is reset (end of request or job)
   after_reset do
     Time.zone = nil
   end
@@ -228,7 +225,7 @@ end
 RSpec.describe "Posts", type: :request do
   let(:user) { create(:user) }
 
-  before { sign_in(user) }  # Sets Current.session
+  before { sign_in(user) }  # Sets the session cookie, not Current
 
   it 'uses current user' do
     post posts_path, params: { post: { title: "Test" } }
@@ -242,6 +239,6 @@ end
 1. **Controllers/Views**: Safe to use `Current.user` freely
 2. **Models**: Pass user explicitly when possible
 3. **Jobs**: Never rely on Current - pass values explicitly
-4. **Mailers**: Can use for metadata, but pass main data explicitly
+4. **Mailers**: Never rely on Current - `deliver_later` runs in a job, pass values explicitly
 5. **Services**: Accept user as parameter, don't assume Current
 6. **Tests**: Reset Current between examples

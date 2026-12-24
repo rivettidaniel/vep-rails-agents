@@ -126,7 +126,7 @@ end
 
 ```ruby
 # Render with nested associations
-render json: PostSerializer.render(@post, view: :detail, include_comments: true)
+render json: PostSerializer.render(@post, include_comments: true)
 ```
 
 ## Passing Options / Context
@@ -209,7 +209,8 @@ end
 # Standard controller pattern with service objects
 class Api::V1::PostsController < Api::BaseController
   def create
-    result = Posts::CreateService.call(user: current_user, params: post_params)
+    authorize Post  # Api::BaseController needs Pundit::Authorization and pundit_user = current_api_user
+    result = Posts::CreateService.call(user: current_api_user, params: post_params)
 
     if result.success?
       render json: PostSerializer.render(result.value!, view: :detail),
@@ -220,6 +221,8 @@ class Api::V1::PostsController < Api::BaseController
   end
 
   def update
+    @post = Post.find(params[:id])
+    authorize @post
     result = Posts::UpdateService.call(post: @post, params: post_params)
 
     if result.success?
@@ -236,7 +239,7 @@ end
 Keep serializers versioned when your API has breaking changes:
 
 ```
-app/serializers/
+app/serializers/api/
 ├── v1/
 │   ├── post_serializer.rb     # Api::V1::PostSerializer
 │   └── user_serializer.rb
@@ -246,22 +249,26 @@ app/serializers/
 ```
 
 ```ruby
-# app/serializers/v1/post_serializer.rb
-module V1
-  class PostSerializer < Blueprinter::Base
-    identifier :id
-    fields :title, :body, :created_at
+# app/serializers/api/v1/post_serializer.rb
+module Api
+  module V1
+    class PostSerializer < Blueprinter::Base
+      identifier :id
+      fields :title, :body, :created_at
+    end
   end
 end
 
-# app/serializers/v2/post_serializer.rb
-module V2
-  class PostSerializer < Blueprinter::Base
-    identifier :id
-    fields :title, :content, :created_at  # "body" renamed to "content"
+# app/serializers/api/v2/post_serializer.rb
+module Api
+  module V2
+    class PostSerializer < Blueprinter::Base
+      identifier :id
+      fields :title, :content, :created_at  # "body" renamed to "content"
 
-    field :author_name do |post|
-      post.author.full_name
+      field :author_name do |post|
+        post.author.full_name
+      end
     end
   end
 end

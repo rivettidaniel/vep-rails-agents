@@ -109,7 +109,7 @@ Time: max(A, B, C)
    - Solution: Sequential execution (A → B)
 
 2. **Logical Dependency:** Task B logically follows Task A
-   - Example: Tests come after implementation
+   - Example: Implementation comes after its failing specs (RED → GREEN)
    - Solution: Sequential execution (A → B)
 
 3. **Resource Dependency:** Tasks compete for same resource
@@ -127,64 +127,50 @@ Time: max(A, B, C)
 
 | Task | Description | Requires | Blocks | Independent With | Time |
 |------|-------------|----------|--------|------------------|------|
-| A | Create User migration | None | B | C, D | 30m |
-| B | Create User model | A | E | C, D | 1h |
-| C | Create Product migration | None | D | A, B | 30m |
-| D | Create Product model | C | E | A, B | 1h |
-| E | Create UserService | B, D | None | None | 2h |
+| A | Create User and Product migrations | None | B, C | None | 45m |
+| B | Create User model | A | D | C | 1h |
+| C | Create Product model | A | D | B | 1h |
+| D | Create UserService | B, C | None | None | 2h |
 
 ## Wave Grouping
 
-**Wave 1 (Parallel - 30m):**
-- Task A (User migration) ↘
-- Task C (Product migration) → Execute simultaneously
-Duration: max(30m, 30m) = 30m
+**Wave 1 (One task - 45m):**
+- Task A (all the migrations, one agent)
+Duration: 45m
 
 **Wave 2 (Parallel - 1h):**
 - Task B (User model) ↘
-- Task D (Product model) → Execute simultaneously
+- Task C (Product model) → Execute simultaneously
 Duration: max(1h, 1h) = 1h
 
 **Wave 3 (Sequential - 2h):**
-- Task E (UserService)
+- Task D (UserService)
 Duration: 2h
 
 **Time Comparison:**
-- Sequential: 30m + 1h + 30m + 1h + 2h = 5h
-- Parallel: 30m + 1h + 2h = 3.5h
-- **Savings: 30%**
+- Sequential: 45m + 1h + 1h + 2h = 4h 45m
+- Parallel: 45m + 1h + 2h = 3h 45m
+- **Savings: 21%**
 ```
 
 ---
 
 ## Pattern Library
 
-### Pattern 1: Database Layer Parallelism
+### Pattern 1: Database Layer (One Agent)
 
-**Scenario:** Creating multiple independent tables
+**Scenario:** Creating several tables
 
-```ruby
-# Independent migrations can run in parallel
-Execute in parallel:
+```
+One task, not one per table:
 
-1. @migration_agent - CreateUsers
-   - id, email, password_digest
-   - timestamps
-
-2. @migration_agent - CreateProducts
-   - id, name, price_cents
-   - timestamps
-
-3. @migration_agent - CreateCategories
-   - id, name, slug
-   - timestamps
-
-All tables are independent, execute simultaneously.
+@migration_agent - CreateUsers, CreateCategories, CreateProducts (in this order)
+   - users: email, password_digest, timestamps
+   - categories: name, slug, timestamps
+   - products: name, price_cents, category reference, timestamps
 ```
 
-**When to Use:** Tables with no foreign keys between them
-
-**Time Savings:** 3 tasks × 30m = 1.5h → 30m parallel = **67% faster**
+**Never split migrations between parallel agents**, even for unrelated tables: they share one database and one `db/schema.rb`, so they can generate the same version, hit `ConcurrentMigrationError` or overwrite each other's schema dump.
 
 ---
 
@@ -199,16 +185,13 @@ Execute in parallel:
 1. @model_agent - User model:
    - has_secure_password
    - validates :email, presence: true
-   - has_many :orders
 
 2. @model_agent - Product model:
    - validates :name, presence: true
    - monetize :price_cents
-   - belongs_to :category
 
 3. @model_agent - Category model:
    - validates :name, presence: true
-   - has_many :products
    - friendly_id :name
 
 All models are independent, execute simultaneously.
@@ -231,12 +214,12 @@ Execute in parallel:
 1. @service_agent - Users::CreateService
    - Validates user data
    - Creates user
-   - Sends welcome email
+   - Returns Success(user) or Failure (the controller sends the welcome email)
 
 2. @service_agent - Products::PublishService
    - Validates product data
    - Publishes product
-   - Notifies admin
+   - Returns Success(product) or Failure (the controller notifies the admin)
 
 3. @service_agent - Orders::CalculateShippingService
    - Calculates shipping cost
@@ -378,16 +361,12 @@ Run QA review in PARALLEL:
    - DRY violations
    - Code complexity
 
-3. @lint_agent - Style check:
-   - Rubocop offenses
-   - Naming conventions
-   - Line length
-   - Method complexity
-
-4. @rspec_agent - Test coverage:
+3. @rspec_agent - Test coverage:
    - Coverage percentage
    - Missing specs
    - Test quality
+
+(@lint_agent edits files, so it runs before this, in Wave 5.)
 
 All reviews are independent, execute simultaneously.
 Consolidate findings into single report.
@@ -395,7 +374,7 @@ Consolidate findings into single report.
 
 **When to Use:** Before merging any PR
 
-**Time Savings:** 4 tasks × 30m = 2h → 30m parallel = **75% faster**
+**Time Savings:** 3 tasks × 30m = 1.5h → 30m parallel = **67% faster**
 
 ---
 
@@ -404,47 +383,40 @@ Consolidate findings into single report.
 **Scenario:** Implementing complete feature with dependencies
 
 ```ruby
-# User Authentication Feature
+# User Authentication Feature (same waves as /vep-feature, max 10 tasks per wave)
 
-WAVE 1 - Foundation (Parallel - 1h):
-Execute simultaneously:
-1. @migration_agent - AddAuthToUsers (password_digest, etc.)
-2. @migration_agent - CreateSessions
-3. @gem_agent - Add bcrypt to Gemfile
+WAVE 1 - RED (Parallel):
+1. @tdd_red_agent - User and Session model specs
+2. @tdd_red_agent - Auth::LoginService specs
+3. @tdd_red_agent - Request specs for sessions and users
+4. @tdd_red_agent - UserPolicy specs
+5. @tdd_red_agent - Component specs
 
-WAVE 2 - Models (Parallel - 1h):
-Execute simultaneously (after Wave 1):
-1. @model_agent - User model (has_secure_password)
-2. @model_agent - Session model
-3. @policy_agent - UserPolicy
+WAVE 2 - Foundation (depends_on sets the order inside the wave):
+1. @gem_agent - Add bcrypt to Gemfile (alone, before the rest)
+2. @migration_agent - AddAuthToUsers and CreateSessions (one task for all migrations)
+3. @model_agent - User model (depends_on 1 and 2)
+4. @model_agent - Session model (depends_on 2)
 
-WAVE 3 - Services (Sequential - 2h):
-Execute after Wave 2:
-1. @service_agent - Auth::LoginService (needs User model)
+WAVE 3 - Business Logic (Parallel):
+1. @service_agent - Auth::LoginService
+2. @policy_agent - UserPolicy
 
-WAVE 4 - Controllers (Parallel - 1.5h):
-Execute simultaneously (after Wave 3):
+WAVE 4 - Interface (Parallel):
 1. @controller_agent - SessionsController
 2. @controller_agent - UsersController
+3. @view_component_agent - LoginFormComponent
+4. @view_component_agent - RegistrationFormComponent
+5. @stimulus_agent - form-validation-controller
 
-WAVE 5 - Views (Parallel - 2h):
-Execute simultaneously (after Wave 4):
-1. @view_component_agent - LoginFormComponent
-2. @view_component_agent - RegistrationFormComponent
-3. @stimulus_agent - form-validation-controller
+WAVE 5 - Refactor (Sequential):
+1. @tdd_refactoring_agent
+2. @lint_agent
 
-WAVE 6 - Tests (Parallel - 2h):
-Execute simultaneously (after implementation):
-1. @tdd_red_agent - All model specs
-2. @tdd_red_agent - All service specs
-3. @tdd_red_agent - All controller specs
-4. @tdd_red_agent - All component specs
-
-Time Comparison:
-- Sequential: 1h + 1h + 2h + 1.5h + 2h + 2h = 9.5h
-- Parallel: 1h + 1h + 2h + 1.5h + 2h + 2h = 9.5h
-  BUT within waves: 9.5h → ~6h with internal parallelism
-- **Savings: 37%**
+WAVE 6 - QA (Parallel):
+1. @review_agent
+2. @security_agent
+3. @rspec_agent
 ```
 
 ---
@@ -534,27 +506,27 @@ Migration: CreateUsers
 Migration: CreateProducts (has user_id foreign key)
 ```
 
-**Must be sequential** because products table needs users table to exist for foreign key.
+**Must be sequential** because products table needs users table to exist for foreign key. One `@migration_agent` task creates both, in this order.
 
 ### Pattern: Independent Resources (Parallel)
 
 ```
-Migration: CreateUsers  ↘
-Migration: CreateProducts → All parallel
-Migration: CreateCategories ↗
+Service: Users::CreateService      ↘
+Service: Products::CreateService   → All parallel
+Service: Categories::CreateService ↗
 ```
 
-**Can be parallel** because no foreign keys between them.
+**Can be parallel** because none calls another. Migrations are the exception: always one task (Pattern 1).
 
 ### Pattern: Base → Extension (Sequential)
 
 ```
-Model: User (base)
+Concern: Authenticatable
          ↓
-Concern: Authenticatable (uses User methods)
+Model: User (includes Authenticatable)
 ```
 
-**Must be sequential** because concern calls methods from User.
+**Must be sequential** because the model includes the concern, so the concern must exist first.
 
 ### Pattern: Siblings (Parallel)
 
@@ -570,12 +542,14 @@ Model: Category ↗
 
 ## Wave Grouping Strategies
 
+In a VEP plan these strategies only order the implementation (Waves 2-4). Wave 1 is always RED (failing specs), Wave 5 is refactor + lint and Wave 6 is QA. Max 10 tasks per wave. See `/vep-feature`.
+
 ### Strategy 1: By Layer
 
 Group tasks by architectural layer:
 
 ```
-WAVE 1: Data Layer (migrations)
+WAVE 1: Data Layer (all migrations, one agent)
 WAVE 2: Model Layer (models, concerns)
 WAVE 3: Logic Layer (services, queries)
 WAVE 4: Presentation Layer (controllers, views)
@@ -613,7 +587,7 @@ WAVE 3: Order Feature (migration → model → controller → view)
 Combine both approaches:
 
 ```
-WAVE 1: All Migrations (parallel within wave)
+WAVE 1: All Migrations (one task, one agent)
 ├─ User migration
 ├─ Product migration
 └─ Order migration
@@ -651,13 +625,14 @@ WAVE 4: All Controllers (parallel)
 # Verify all agents completed
 git status  # Should show new files
 
-# Verify tests pass
+# Run each task's <verification>. After Wave 1 (RED) the specs must fail
+bundle exec rspec spec/path/of_this_wave_spec.rb
+
+# Only before Waves 5 and 6: the full suite must be green
 bundle exec rspec
 
-# Verify style
+# Wave 5: style. Wave 6: security
 bundle exec rubocop
-
-# Verify security
 bundle exec brakeman
 ```
 
@@ -826,13 +801,14 @@ Verification: [commands]
 - Different controllers (different resources)
 - Different views/components
 - Different test files
-- All QA tasks (security, quality, style, coverage)
+- All QA tasks (security, quality, coverage)
 
 ❌ **NO - Sequential:**
+- Migration → Migration (one agent creates them all)
 - Migration → Model (model needs table)
 - Parent Model → Child Model (if child has foreign key to parent)
 - Service A → Service B (if B calls A)
-- Implementation → Tests (tests need code)
+- Failing specs → Implementation (RED before GREEN)
 - Base Class → Subclass
 - Concern → Model that includes it
 
@@ -840,13 +816,12 @@ Verification: [commands]
 
 | Pattern | Tasks | Sequential | Parallel | Savings |
 |---------|-------|-----------|----------|---------|
-| Database Layer | 3 migrations | 1.5h | 30m | 67% |
 | Model Layer | 3 models | 3h | 1h | 67% |
 | Service Layer | 3 services | 6h | 2h | 67% |
 | Controller Layer | 3 controllers | 4.5h | 1.5h | 67% |
 | View Layer | 4 components | 4h | 1h | 75% |
 | Test Layer | 4 specs | 3h | 45m | 75% |
-| QA Review | 4 checks | 2h | 30m | 75% |
+| QA Review | 3 checks | 1.5h | 30m | 67% |
 
 **Average Savings: 40-70%**
 

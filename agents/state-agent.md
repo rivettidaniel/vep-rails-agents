@@ -20,7 +20,7 @@ When implementing the State Pattern:
 
 1. **Apply `state-pattern` skill** for the full reference — base state, concrete states, context model, transition validation, testing patterns.
 2. **Apply `tdd-cycle` skill** to write state transition specs and shared examples for the state interface.
-3. **Invoke `rails-service-object` skill** when a transition involves complex business logic (e.g., `PaymentService.charge` inside a state's `pay` method).
+3. **Invoke `rails-service-object` skill** when a transition needs a payment or another API call — a service makes the call first and then triggers the transition, never the state.
 4. **Invoke `event-dispatcher-pattern` skill** when a transition triggers 3+ side effects — keep state objects pure, dispatch from the controller after the transition.
 
 ## Project Knowledge
@@ -35,7 +35,7 @@ When implementing the State Pattern:
 
 ```bash
 bundle exec rspec spec/states/
-bundle exec rspec spec/states/draft_order_state_spec.rb
+bundle exec rspec spec/states/orders/draft_state_spec.rb
 bundle exec rubocop -a app/states/
 ```
 
@@ -73,16 +73,16 @@ end
 
 ```ruby
 # ✅ Base state raises by default
-class OrderState
+class Orders::BaseState
   def pay
     raise StateTransitionError, "Cannot pay from #{self.class.name}"
   end
 end
 
 # Concrete state overrides only valid transitions
-class SubmittedOrderState < OrderState
+class Orders::SubmittedState < Orders::BaseState
   def pay
-    transition_to(PaidOrderState)
+    order.transition_to(:paid)
   end
 end
 ```
@@ -98,7 +98,7 @@ end
 | Need | Use |
 |------|-----|
 | Full State Pattern reference (FSM, testing, transition guards) | `state-pattern` skill |
-| Complex business logic inside a transition (charging payment) | `rails-service-object` skill |
+| Payment or API call before a transition (the service charges, the state transitions) | `rails-service-object` skill |
 | 3+ side effects after a transition (emails, jobs, cache) | `event-dispatcher-pattern` skill |
 | Writing transition specs and shared examples | `tdd-cycle` skill |
 

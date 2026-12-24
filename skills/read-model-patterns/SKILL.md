@@ -62,7 +62,7 @@ Before building a materialized view, benchmark the query:
 # Slow query driving the read model need:
 User.joins(:ledger_events)
     .where(ledger_events: { status: :reconciled })
-    .select("users.id, SUM(CASE WHEN type='deposit' THEN amount ELSE -amount END) AS balance")
+    .select("users.id, SUM(CASE WHEN kind='deposit' THEN amount ELSE -amount END) AS balance")
     .group("users.id")
 # → 800ms on 2M rows, runs on every dashboard load
 ```
@@ -74,14 +74,15 @@ User.joins(:ledger_events)
 CREATE MATERIALIZED VIEW user_balance_summaries AS
 SELECT
   e.user_id,
-  SUM(CASE WHEN e.type = 'deposit'    THEN e.amount ELSE 0 END)    AS total_deposits,
-  SUM(CASE WHEN e.type = 'withdrawal' THEN e.amount ELSE 0 END)    AS total_withdrawals,
-  SUM(CASE WHEN e.type = 'deposit'    THEN e.amount ELSE -e.amount END) AS balance,
+  -- Money totals count reconciled events only
+  COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'deposit'), 0)    AS total_deposits,
+  COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'withdrawal'), 0) AS total_withdrawals,
+  COALESCE(SUM(CASE WHEN e.kind = 'deposit' THEN e.amount ELSE -e.amount END)
+           FILTER (WHERE e.status = 'reconciled'), 0)                                         AS balance,
   COUNT(*) FILTER (WHERE e.status = 'reconciled')                   AS reconciled_count,
   COUNT(*) FILTER (WHERE e.status = 'unreconciled')                 AS unreconciled_count,
   COUNT(*) FILTER (WHERE e.duplicate = true)                        AS duplicate_count,
-  MAX(e.created_at)                                                 AS last_transaction_at,
-  NOW()                                                             AS refreshed_at
+  MAX(e.created_at)                                                 AS last_transaction_at
 FROM ledger_events e
 WHERE e.status IN ('reconciled', 'unreconciled')
 GROUP BY e.user_id
@@ -89,6 +90,8 @@ WITH DATA;
 ```
 
 ## Step 3: Migration
+
+Set `config.active_record.schema_format = :sql`: `schema.rb` does not dump views, so the test database would not have it. `structure.sql` creates the view `WITH NO DATA`, so a database loaded from it (test, or a new environment) needs one plain `REFRESH MATERIALIZED VIEW` before `CONCURRENTLY` works.
 
 ```ruby
 # db/migrate/20240101000002_create_user_balance_summaries.rb
@@ -98,14 +101,15 @@ class CreateUserBalanceSummaries < ActiveRecord::Migration[8.1]
       CREATE MATERIALIZED VIEW user_balance_summaries AS
       SELECT
         e.user_id,
-        SUM(CASE WHEN e.type = 'deposit'    THEN e.amount ELSE 0 END)         AS total_deposits,
-        SUM(CASE WHEN e.type = 'withdrawal' THEN e.amount ELSE 0 END)         AS total_withdrawals,
-        SUM(CASE WHEN e.type = 'deposit'    THEN e.amount ELSE -e.amount END) AS balance,
+        -- Money totals count reconciled events only
+        COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'deposit'), 0)    AS total_deposits,
+        COALESCE(SUM(e.amount) FILTER (WHERE e.status = 'reconciled' AND e.kind = 'withdrawal'), 0) AS total_withdrawals,
+        COALESCE(SUM(CASE WHEN e.kind = 'deposit' THEN e.amount ELSE -e.amount END)
+                 FILTER (WHERE e.status = 'reconciled'), 0)                                         AS balance,
         COUNT(*) FILTER (WHERE e.status = 'reconciled')                        AS reconciled_count,
         COUNT(*) FILTER (WHERE e.status = 'unreconciled')                      AS unreconciled_count,
         COUNT(*) FILTER (WHERE e.duplicate = true)                             AS duplicate_count,
-        MAX(e.created_at)                                                      AS last_transaction_at,
-        NOW()                                                                  AS refreshed_at
+        MAX(e.created_at)                                                      AS last_transaction_at
       FROM ledger_events e
       WHERE e.status IN ('reconciled', 'unreconciled')
       GROUP BY e.user_id
@@ -129,7 +133,8 @@ end
 ```ruby
 # app/models/user_balance_summary.rb
 class UserBalanceSummary < ApplicationRecord
-  self.table_name = "user_balance_summaries"
+  self.table_name  = "user_balance_summaries"
+  self.primary_key = "user_id"  # views have no primary key, so `find` needs this
 
   belongs_to :user
 
@@ -140,11 +145,16 @@ class UserBalanceSummary < ApplicationRecord
 
   # Convenience: money amounts in dollars (stored as cents)
   def balance_dollars
-    balance.to_f / 100
+    balance.to_d / 100
   end
 
-  def stale?(threshold: 5.minutes)
-    refreshed_at < threshold.ago
+  # Written by the refresh service. Not a column: NOW() in the view changes every row,
+  # so each CONCURRENTLY refresh would rewrite the whole view
+  REFRESHED_AT_KEY = "user_balance_summaries/refreshed_at"
+
+  def self.stale?(threshold: 5.minutes)
+    refreshed_at = Rails.cache.read(REFRESHED_AT_KEY)
+    refreshed_at.nil? || refreshed_at < threshold.ago
   end
 end
 ```
@@ -156,11 +166,12 @@ end
 module ReadModels
   class RefreshBalanceSummaryService < ApplicationService
     def call
-      # CONCURRENT = holds only a ShareUpdateExclusiveLock, reads continue
+      # CONCURRENTLY takes an EXCLUSIVE lock: reads continue, a second refresh waits
       # Requires a UNIQUE index on the view
       ActiveRecord::Base.connection.execute(
         "REFRESH MATERIALIZED VIEW CONCURRENTLY user_balance_summaries"
       )
+      Rails.cache.write(UserBalanceSummary::REFRESHED_AT_KEY, Time.current)
       Success(:refreshed)
     rescue ActiveRecord::StatementInvalid => e
       Rails.logger.error("Materialized view refresh failed: #{e.message}")
@@ -176,7 +187,7 @@ end
 # app/jobs/refresh_balance_summary_job.rb
 class RefreshBalanceSummaryJob < ApplicationJob
   queue_as :read_models
-  discard_on ActiveJob::DeserializationError
+  limits_concurrency to: 1, key: "refresh_balance_summary"  # Solid Queue: one refresh at a time
 
   def perform
     result = ReadModels::RefreshBalanceSummaryService.call
@@ -211,6 +222,7 @@ For heavy read load, route read model queries to a replica:
 
 ```yaml
 # config/database.yml
+# development and test need a `replica` entry too, or connects_to raises AdapterNotSpecified
 production:
   primary: &primary
     url: <%= ENV["DATABASE_URL"] %>
@@ -224,6 +236,7 @@ production:
 ```ruby
 # app/models/application_record.rb
 class ApplicationRecord < ActiveRecord::Base
+  primary_abstract_class
   connects_to database: { writing: :primary, reading: :replica }
 end
 ```
@@ -257,26 +270,28 @@ This catches cases where a write didn't trigger a refresh (failed job, missed ev
 RSpec.describe UserBalanceSummary do
   let(:user) { create(:user) }
 
+  # Not CONCURRENTLY: a view loaded from structure.sql starts unpopulated
   def refresh!
     ActiveRecord::Base.connection.execute(
-      "REFRESH MATERIALIZED VIEW CONCURRENTLY user_balance_summaries"
+      "REFRESH MATERIALIZED VIEW user_balance_summaries"
     )
   end
 
   describe "projection accuracy" do
     before do
-      create(:ledger_event, user: user, type: "deposit",    amount: 10_000, status: :reconciled)
-      create(:ledger_event, user: user, type: "withdrawal", amount: 3_000,  status: :reconciled)
-      create(:ledger_event, user: user, type: "deposit",    amount: 500,    status: :unreconciled)
-      create(:ledger_event, user: user, type: "deposit",    amount: 200,    status: :pending)  # excluded
+      create(:ledger_event, user: user, kind: "deposit",    amount: 10_000, status: :reconciled)
+      create(:ledger_event, user: user, kind: "withdrawal", amount: 3_000,  status: :reconciled)
+      create(:ledger_event, user: user, kind: "deposit",    amount: 500,    status: :unreconciled)
+      create(:ledger_event, user: user, kind: "deposit",    amount: 200,    status: :pending)  # excluded
       refresh!
     end
 
-    it "calculates correct balance from reconciled and unreconciled events" do
+    it "calculates the balance from reconciled events only" do
       summary = UserBalanceSummary.find_by(user_id: user.id)
-      expect(summary.balance).to          eq(7_500)   # 10000 - 3000 + 500
-      expect(summary.total_deposits).to   eq(10_500)  # 10000 + 500
+      expect(summary.balance).to          eq(7_000)   # 10000 - 3000, the unreconciled 500 is not counted
+      expect(summary.total_deposits).to   eq(10_000)
       expect(summary.total_withdrawals).to eq(3_000)
+      expect(summary.unreconciled_count).to eq(1)
     end
 
     it "is read-only" do
@@ -290,6 +305,9 @@ end
 ```ruby
 RSpec.describe ReadModels::RefreshBalanceSummaryService do
   it "returns Success after refresh" do
+    # CONCURRENTLY needs a populated view, and structure.sql creates it empty
+    ActiveRecord::Base.connection.execute("REFRESH MATERIALIZED VIEW user_balance_summaries")
+
     result = described_class.call
     expect(result).to be_success
   end

@@ -24,7 +24,7 @@ Layer 1: Redis lock          → Prevent concurrent execution of same key
 Layer 2: DB lookup           → Return cached result if already processed
              │
              ▼
-Layer 3: DB unique constraint → Last-resort protection against race conditions
+Layer 3: DB unique constraint → One caller claims the key, even if the Redis lock expired
 ```
 
 ## When to Use
@@ -79,18 +79,21 @@ end
 ```ruby
 # app/models/idempotency_record.rb
 class IdempotencyRecord < ApplicationRecord
+  # Longer than the slowest operation: after this, a lock left by a dead process can be taken over
+  STALE_AFTER = 10.minutes
+
   enum :status, {
     locked:    "locked",
     completed: "completed"
   }
 
-  validates :idempotency_key, presence: true  # uniqueness comes from the DB index, see create_lock!
+  validates :idempotency_key, presence: true  # uniqueness comes from the DB index, see claim
   validates :expires_at, presence: true
 
   scope :expired, -> { where("expires_at < ?", Time.current) }
 
-  # Atomic lock creation — safe under race conditions
-  def self.create_lock!(key, ttl:, requester_type: nil)
+  # Returns the record to the one caller that may run the operation, nil to everyone else
+  def self.claim(key, ttl:, requester_type: nil)
     create!(
       idempotency_key: key,
       status:          :locked,
@@ -98,7 +101,10 @@ class IdempotencyRecord < ApplicationRecord
       requester_type:  requester_type
     )
   rescue ActiveRecord::RecordNotUnique
-    find_by!(idempotency_key: key)
+    # The UPDATE is atomic, so only one caller can take over a stale lock
+    taken = locked.where(idempotency_key: key, updated_at: ..STALE_AFTER.ago)
+                  .update_all(updated_at: Time.current)
+    find_by!(idempotency_key: key) if taken == 1
   end
 end
 ```
@@ -111,6 +117,7 @@ module Idempotent
   class ExecuteService < ApplicationService
     DEFAULT_TTL      = 24.hours
     DEFAULT_LOCK_TTL = 30.seconds
+    TRANSIENT        = %i[external_service rate_limited timeout].freeze  # Failure([code, message])
 
     # ApplicationService.call forwards the block to `new`; this service needs it in `call`
     def self.call(**options, &block) = new(**options).call(&block)
@@ -127,19 +134,13 @@ module Idempotent
       existing = IdempotencyRecord.find_by(idempotency_key: key)
       return deserialize(existing.cached_result) if existing&.completed?
 
-      # Slow path — acquire Redis lock, then re-check under lock
+      # Slow path — the Redis lock can expire, so the DB record decides who runs the operation
       with_redis_lock do
-        record = IdempotencyRecord.find_by(idempotency_key: key)
-
-        if record&.completed?
-          deserialize(record.cached_result)
-        else
-          record ||= IdempotencyRecord.create_lock!(key, ttl: ttl, requester_type: requester_type)
-          execute_and_cache(record, &block)
-        end
+        record = IdempotencyRecord.claim(key, ttl: ttl, requester_type: requester_type)
+        record ? execute_and_cache(record, &block) : cached_or_in_progress
       end
-    rescue RedisLockError
-      Failure("Request already in progress — retry after #{lock_ttl} seconds")
+    rescue RedisLock::LockError
+      in_progress
     rescue StandardError => e
       Rails.logger.error("Idempotent::ExecuteService error [#{key}]: #{e.message}")
       Failure(e.message)
@@ -149,14 +150,31 @@ module Idempotent
 
     attr_reader :key, :ttl, :lock_ttl, :requester_type
 
+    def cached_or_in_progress
+      record = IdempotencyRecord.find_by(idempotency_key: key)
+      record&.completed? ? deserialize(record.cached_result) : in_progress
+    end
+
+    def in_progress = Failure("Request already in progress — retry in #{lock_ttl.to_i} seconds")
+
+    # If the block raises, the outcome is unknown: the record stays locked until STALE_AFTER
     def execute_and_cache(record)
       result = yield
+      if transient?(result)
+        record.destroy!  # not cached: the client can retry with the same key
+        return result
+      end
+
       record.update!(
         status:        :completed,
         cached_result: serialize(result),
         completed_at:  Time.current
       )
       result
+    end
+
+    def transient?(result)
+      result.failure? && TRANSIENT.include?(Array(result.failure).first)
     end
 
     def with_redis_lock(&block)
@@ -178,6 +196,8 @@ module Idempotent
 end
 ```
 
+Temporary failures (`Failure([:external_service, ...])`, `:rate_limited`, `:timeout`) are not cached. A timeout may still have charged the card, so pass the same key to the payment gateway as its own idempotency key.
+
 ## Step 4: RedisLock Utility
 
 ```ruby
@@ -189,13 +209,18 @@ class RedisLock
     redis = Redis.new(url: ENV.fetch("REDIS_URL"))
     lock_key = "lock:#{key}"
 
-    acquired = redis.set(lock_key, "1", nx: true, ex: ttl.to_i)
+    token    = SecureRandom.hex(16)
+    acquired = redis.set(lock_key, token, nx: true, ex: ttl.to_i)
     raise LockError, "Could not acquire lock for #{key}" unless acquired
 
     begin
       block.call
     ensure
-      redis.del(lock_key)
+      # Release only our own lock: it may have expired and belong to another process now
+      redis.eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+        keys: [lock_key], argv: [token]
+      )
     end
   end
 end
@@ -220,7 +245,8 @@ class IdempotencyKeyMiddleware
   end
 end
 
-# config/application.rb
+# config/application.rb — app/ is not autoloadable yet at this point
+require_relative "../app/middleware/idempotency_key_middleware"
 config.middleware.use IdempotencyKeyMiddleware
 ```
 
@@ -238,7 +264,9 @@ end
 ```ruby
 # app/controllers/payments_controller.rb
 def create
-  key = idempotency_key || SecureRandom.uuid
+  authorize Payment
+
+  key = "#{current_user.id}:#{idempotency_key || SecureRandom.uuid}"  # scoped: never serve another user's cached result
 
   result = Idempotent::ExecuteService.call(
     key:            key,
@@ -269,7 +297,7 @@ class PaymentsConsumer < ApplicationConsumer
         requester_type: "KafkaPayment"
       ) { Payments::ProcessService.call(payload: message.payload) }
 
-      Rails.logger.warn("Payment processing failed: #{result.failure}") if result.failure?
+      raise "Payment processing failed: #{result.failure}" if result.failure?  # logging alone would skip the DLQ
     end
   end
 end
@@ -291,10 +319,11 @@ end
 
 ```yaml
 # config/recurring.yml
-idempotency_cleanup:
-  class: IdempotencyRecordsCleanupJob
-  schedule: every day at midnight
-  queue: maintenance
+production:
+  idempotency_cleanup:
+    class: IdempotencyRecordsCleanupJob
+    schedule: every day at midnight
+    queue: maintenance
 ```
 
 ## Testing
@@ -327,10 +356,25 @@ RSpec.describe Idempotent::ExecuteService do
     expect(result.value!).to eq("first_result")
   end
 
-  it "caches Failure results too — does not re-execute failed operations" do
+  it "caches definitive failures — does not re-execute them" do
     counter = 0
     2.times { call_service { counter += 1; Failure("invalid card") } }
     expect(counter).to eq(1)
+  end
+
+  it "does not cache temporary failures, so a retry runs again" do
+    call_service { Failure([:external_service, "Gateway timeout"]) }
+    expect(call_service { Success("paid") }).to be_success
+  end
+
+  it "answers 'in progress' while another request holds the key" do
+    IdempotencyRecord.claim(key, ttl: 1.hour)
+    expect { |block| expect(call_service(&block)).to be_failure }.not_to yield_control
+  end
+
+  it "takes over a lock left behind by a dead process" do
+    IdempotencyRecord.claim(key, ttl: 1.hour).update!(updated_at: 1.hour.ago)
+    expect(call_service { Success("done") }).to be_success
   end
 
   it "persists an IdempotencyRecord on first call" do
@@ -352,5 +396,5 @@ end
 2. **Storing sensitive data in `cached_result`** — tokens, passwords, full card numbers must never be cached
 3. **Skipping Redis lock** — two concurrent requests with same key will both execute before either writes the DB record
 4. **Using job's `retry_on` as idempotency** — jobs need early-return guards, not this pattern
-5. **Re-raising inside the idempotent block** — catch and return `Failure()` so the result can be cached
+5. **Raising inside the idempotent block** — return `Failure()`: a code in `TRANSIENT` allows a retry, any other is cached. An exception blocks the key until `STALE_AFTER`
 6. **Idempotency key from untrusted input without validation** — validate UUID format to prevent cache poisoning

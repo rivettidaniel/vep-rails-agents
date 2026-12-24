@@ -43,31 +43,19 @@ end
 
 ## Preserve Raw Body (CRITICAL)
 
-Rails parses JSON bodies and discards the raw string. Signature verification needs the **original raw bytes**. Configure middleware before parsing:
-
-```ruby
-# config/application.rb
-config.middleware.insert_before ActionDispatch::ParamsParser,
-  Rack::RawUpload, paths: %w[/webhooks]
-
-# OR — simpler approach with a custom middleware
-```
-
-Simpler: store raw body in a before_action:
+Signature verification needs the **original raw bytes**, not re-serialized `params`. Rails keeps them in `request.raw_post`, so no middleware is needed. Store them in a before_action:
 
 ```ruby
 # app/controllers/webhooks/base_controller.rb
 module Webhooks
-  class BaseController < ApplicationController
-    skip_before_action :verify_authenticity_token
+  # Not ApplicationController: providers have no session, and its login filter would redirect them
+  class BaseController < ActionController::API
     before_action :store_raw_body
 
     private
 
     def store_raw_body
-      request.body.rewind
-      @raw_body = request.body.read
-      request.body.rewind
+      @raw_body = request.raw_post
     end
 
     def render_unauthorized
@@ -91,18 +79,14 @@ module Webhooks
       event = verify_stripe_signature
       return render_unauthorized unless event
 
-      # Guard against duplicates BEFORE enqueuing
-      return render_ok if WebhookEvent.exists?(external_id: event.id)
+      # The unique index guards against duplicates, including simultaneous deliveries
+      webhook_event = WebhookEvent.create_or_find_by!(provider: "stripe", external_id: event.id) do |record|
+        record.event_type = event.type
+        record.payload    = event.to_json
+      end
 
-      WebhookEvent.create!(
-        provider:    "stripe",
-        external_id: event.id,
-        event_type:  event.type,
-        payload:     event.to_json,
-        status:      "pending"
-      )
-
-      ProcessStripeWebhookJob.perform_later(event.id)
+      # Enqueue again if an earlier delivery was saved but never processed
+      ProcessStripeWebhookJob.perform_later(event.id) unless webhook_event.processed?
       render_ok
     end
 
@@ -137,17 +121,12 @@ module Webhooks
       event_type = request.headers["X-GitHub-Event"]
       delivery   = request.headers["X-GitHub-Delivery"]
 
-      return render_ok if WebhookEvent.exists?(external_id: delivery)
+      webhook_event = WebhookEvent.create_or_find_by!(provider: "github", external_id: delivery) do |record|
+        record.event_type = event_type
+        record.payload    = @raw_body
+      end
 
-      WebhookEvent.create!(
-        provider:    "github",
-        external_id: delivery,
-        event_type:  event_type,
-        payload:     @raw_body,
-        status:      "pending"
-      )
-
-      ProcessGithubWebhookJob.perform_later(delivery)
+      ProcessGithubWebhookJob.perform_later(delivery) unless webhook_event.processed?
       render_ok
     end
 
@@ -197,6 +176,7 @@ end
 # app/jobs/process_stripe_webhook_job.rb
 class ProcessStripeWebhookJob < ApplicationJob
   queue_as :webhooks
+  retry_on StandardError, wait: :polynomially_longer, attempts: 5  # Solid Queue does not retry by itself
 
   def perform(event_id)
     webhook_event = WebhookEvent.find_by!(provider: "stripe", external_id: event_id)
@@ -209,7 +189,7 @@ class ProcessStripeWebhookJob < ApplicationJob
 
     if result&.failure?
       webhook_event.update!(status: "failed", error_message: result.failure)
-      raise result.failure  # re-raise so Solid Queue retries
+      raise "Stripe webhook failed: #{result.failure}"  # caught by retry_on
     else
       webhook_event.update!(status: "processed")
     end
@@ -279,7 +259,7 @@ RSpec.describe Webhooks::StripeController, type: :request do
   end
 
   it "ignores duplicate events (idempotency)" do
-    create(:webhook_event, provider: "stripe", external_id: "evt_123")
+    create(:webhook_event, provider: "stripe", external_id: "evt_123", status: "processed")
 
     post "/webhooks/stripe",
          params: payload,
@@ -294,12 +274,12 @@ end
 
 ## Checklist
 
-- [ ] `skip_before_action :verify_authenticity_token` on webhook controllers
+- [ ] Webhook controllers inherit from `ActionController::API` (no CSRF check, no login redirect)
 - [ ] Raw body preserved before JSON parsing
 - [ ] Signature verified with `secure_compare` (timing-safe)
 - [ ] `WebhookEvent` table with `unique index` on `[provider, external_id]`
 - [ ] Controller returns `200 OK` immediately — no processing inline
 - [ ] Job guards against already-processed events (idempotency)
-- [ ] Job re-raises errors so Solid Queue retries
+- [ ] Job re-raises errors and declares `retry_on` (Solid Queue does not retry by itself)
 - [ ] Specs cover: valid, invalid signature, duplicate event
 - [ ] Webhook secret stored in Rails credentials (never hardcoded)

@@ -111,10 +111,10 @@ Turbo Frames scope navigation to a portion of the page. When a link or form insi
   <div class="modal-backdrop">
     <div class="modal-content">
       <h2>New Post</h2>
-      <%= form_with model: @post do |f| %>
+      <%= form_with model: @post, data: { turbo_frame: "_top" } do |f| %> <%# the redirect page has no modal frame %>
         ...
       <% end %>
-      <%= link_to "Close", root_path, data: { turbo_frame: "modal" } %>
+      <%= link_to "Close", root_path, data: { turbo_frame: "_top" } %>
     </div>
   </div>
 <% end %>
@@ -144,7 +144,8 @@ document.addEventListener("turbo:frame-load", (event) => {
 
 document.addEventListener("turbo:frame-missing", (event) => {
   console.log("Frame not found in response:", event.target.id)
-  event.preventDefault() // Handle gracefully
+  event.preventDefault()
+  event.detail.visit(event.detail.response) // Fall back to a full page visit
 })
 ```
 
@@ -153,6 +154,6 @@ document.addEventListener("turbo:frame-missing", (event) => {
 | Issue | Cause | Solution |
 |-------|-------|----------|
 | Frame not updating | ID mismatch | Ensure frame IDs match exactly |
-| Full page reload | Missing frame in response | Add matching frame tag |
+| "Content missing" in the frame | Missing frame in response | Add matching frame tag, or `data-turbo-frame="_top"` |
 | Content disappears | Empty frame returned | Check controller response |
 | Wrong frame updates | Multiple frames with same ID | Use unique IDs |

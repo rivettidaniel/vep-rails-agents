@@ -120,6 +120,7 @@ end
 ```ruby
 # spec/policies/event_policy_spec.rb
 require 'rails_helper'
+require 'pundit/rspec'  # permissions / permit
 
 RSpec.describe EventPolicy, type: :policy do
   subject { described_class }
@@ -212,7 +213,7 @@ end
 # app/policies/event_policy.rb
 class EventPolicy < ApplicationPolicy
   def index?
-    true  # Any authenticated user can list
+    user.present?  # Any authenticated user can list
   end
 
   def show?
@@ -220,7 +221,7 @@ class EventPolicy < ApplicationPolicy
   end
 
   def create?
-    true  # Any authenticated user can create
+    user.present?  # Any authenticated user can create
   end
 
   def update?
@@ -234,11 +235,13 @@ class EventPolicy < ApplicationPolicy
   private
 
   def owner?
-    record.account_id == user.account_id
+    user.present? && record.account_id == user.account_id
   end
 
   class Scope < ApplicationPolicy::Scope
     def resolve
+      return scope.none unless user
+
       scope.where(account_id: user.account_id)
     end
   end
@@ -251,7 +254,7 @@ end
 # app/policies/event_policy.rb
 class EventPolicy < ApplicationPolicy
   def index?
-    true
+    user.present?
   end
 
   def show?
@@ -282,7 +285,7 @@ class EventPolicy < ApplicationPolicy
   private
 
   def owner?
-    record.account_id == user.account_id
+    user.present? && record.account_id == user.account_id
   end
 
   def admin?
@@ -299,6 +302,8 @@ class EventPolicy < ApplicationPolicy
 
   class Scope < ApplicationPolicy::Scope
     def resolve
+      return scope.none unless user
+
       if user.admin?
         scope.all
       else
@@ -336,6 +341,8 @@ end
 
 ### Basic Usage
 
+Load records through `policy_scope`: a record of another account is then a 404, which does not reveal that it exists. `authorize` decides what the user may do inside their own account.
+
 ```ruby
 # app/controllers/events_controller.rb
 class EventsController < ApplicationController
@@ -344,7 +351,7 @@ class EventsController < ApplicationController
   end
 
   def show
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
   end
 
@@ -365,12 +372,12 @@ class EventsController < ApplicationController
   end
 
   def edit
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
   end
 
   def update
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
 
     if @event.update(event_params)
@@ -381,7 +388,7 @@ class EventsController < ApplicationController
   end
 
   def destroy
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
     @event.destroy
     redirect_to events_path, notice: t(".success")
@@ -394,7 +401,7 @@ end
 ```ruby
 class EventsController < ApplicationController
   def publish
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event, :publish?
 
     if @event.publish!
@@ -405,7 +412,7 @@ class EventsController < ApplicationController
   end
 
   def duplicate
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event, :duplicate?
 
     @new_event = @event.duplicate
@@ -421,12 +428,16 @@ end
 class ApplicationController < ActionController::Base
   include Pundit::Authorization
 
-  after_action :verify_authorized, except: :index
-  after_action :verify_policy_scoped, only: :index
+  after_action :verify_pundit_authorization
 
   rescue_from Pundit::NotAuthorizedError, with: :user_not_authorized
 
   private
+
+  # No only:/except: here: raise_on_missing_callback_actions rejects them for controllers without #index
+  def verify_pundit_authorization
+    action_name == "index" ? verify_policy_scoped : verify_authorized
+  end
 
   def user_not_authorized
     flash[:alert] = t("pundit.not_authorized")
@@ -439,8 +450,7 @@ end
 
 ```ruby
 class HomeController < ApplicationController
-  skip_after_action :verify_authorized, only: [:index, :about]
-  skip_after_action :verify_policy_scoped, only: [:index, :about]
+  skip_after_action :verify_pundit_authorization, only: [:index, :about]
 
   def index
     # Public page, no authorization needed
@@ -518,11 +528,11 @@ class DashboardPolicy < ApplicationPolicy
   end
 
   def admin_panel?
-    user.admin?
+    user&.admin?
   end
 
   def export_data?
-    user.admin? || user.manager?
+    user&.admin? || user&.manager?
   end
 end
 ```
@@ -548,7 +558,7 @@ end
 # app/policies/event_policy.rb
 class EventPolicy < ApplicationPolicy
   def permitted_attributes
-    if user.admin?
+    if user&.admin?
       [:name, :event_date, :status, :budget_cents, :internal_notes]
     else
       [:name, :event_date, :status, :budget_cents]
@@ -570,13 +580,13 @@ end
 ```ruby
 class EventsController < ApplicationController
   def create
-    @event = current_account.events.build(permitted_attributes(@event))
+    @event = current_account.events.build(permitted_attributes(Event))
     authorize @event
     # ...
   end
 
   def update
-    @event = Event.find(params[:id])
+    @event = policy_scope(Event).find(params[:id])
     authorize @event
 
     if @event.update(permitted_attributes(@event))
@@ -603,15 +613,17 @@ class CommentPolicy < ApplicationPolicy
   private
 
   def owner?
-    record.user_id == user.id
+    user.present? && record.user_id == user.id
   end
 
   def event_owner?
-    record.event.account_id == user.account_id
+    user.present? && record.event.account_id == user.account_id
   end
 
   class Scope < ApplicationPolicy::Scope
     def resolve
+      return scope.none unless user
+
       # Only comments on events user can see
       scope.joins(:event).where(events: { account_id: user.account_id })
     end
@@ -639,7 +651,7 @@ RSpec.describe "Events", type: :request do
 
     it "denies access to other's events" do
       get event_path(other_event)
-      expect(response).to redirect_to(root_path)
+      expect(response).to have_http_status(:not_found)
     end
   end
 
@@ -652,7 +664,7 @@ RSpec.describe "Events", type: :request do
 
     it "denies deletion of other's events" do
       delete event_path(other_event)
-      expect(response).to redirect_to(root_path)
+      expect(response).to have_http_status(:not_found)
       expect(Event.exists?(other_event.id)).to be true
     end
   end
@@ -677,7 +689,7 @@ en:
 # Custom error handling
 rescue_from Pundit::NotAuthorizedError do |exception|
   policy_name = exception.policy.class.to_s.underscore
-  message = t("#{policy_name}.#{exception.query}", scope: "pundit", default: :default)
+  message = t("#{policy_name}.#{exception.query}", scope: "pundit", default: :not_authorized)
   redirect_back(fallback_location: root_path, alert: message)
 end
 ```

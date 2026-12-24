@@ -51,7 +51,7 @@ end
 ```
 
 **Pros**: Simple, works for small objects
-**Cons**: Memory intensive for large objects
+**Cons**: Memory intensive for large objects. Undo assigns every column: it raises `StaleObjectError` with `lock_version` and can reset counters if the record was reloaded, so prefer 2 or 3 for ActiveRecord
 
 ### 2. Memento Pattern (Recommended)
 
@@ -75,7 +75,7 @@ class PostMemento
 end
 
 # app/commands/posts/edit_command.rb
-class EditPostCommand < ApplicationCommand
+class Posts::EditCommand < ApplicationCommand
   def initialize(post:, attributes:)
     @post = post
     @attributes = attributes
@@ -86,6 +86,8 @@ class EditPostCommand < ApplicationCommand
     @memento = PostMemento.new(@post)
     @post.update!(@attributes)
     Success(@post)
+  rescue ActiveRecord::RecordInvalid => e
+    Failure(e.message)
   end
 
   def undo
@@ -105,7 +107,7 @@ end
 Store only the changed attributes:
 
 ```ruby
-class EditPostCommand < ApplicationCommand
+class Posts::EditCommand < ApplicationCommand
   def initialize(post:, attributes:)
     @post = post
     @attributes = attributes
@@ -120,6 +122,8 @@ class EditPostCommand < ApplicationCommand
 
     @post.update!(@attributes)
     Success(@post)
+  rescue ActiveRecord::RecordInvalid => e
+    Failure(e.message)
   end
 
   def undo
@@ -140,7 +144,7 @@ Calculate the inverse operation instead of storing state:
 
 ```ruby
 # app/commands/counters/increment_command.rb
-class IncrementCommand < ApplicationCommand
+class Counters::IncrementCommand < ApplicationCommand
   def initialize(counter:, amount:)
     @counter = counter
     @amount = amount
@@ -205,14 +209,8 @@ class CommandInvoker
   def redo
     return Failure("Nothing to redo") unless can_redo?
 
-    @current_position += 1
-    command = @history[@current_position]
-
-    result = command.call
-
-    if result.failure?
-      @current_position -= 1
-    end
+    result = @history[@current_position + 1].call
+    @current_position += 1 if result.success?
 
     result
   end
@@ -244,7 +242,7 @@ Store command history in database for long-term persistence:
 # app/models/command_history.rb
 class CommandHistory < ApplicationRecord
   belongs_to :user
-  serialize :command_data, JSON
+  serialize :command_data, coder: JSON # text column; not needed for jsonb
 
   scope :executable, -> { where(executed: true).order(position: :asc) }
 end
@@ -305,10 +303,18 @@ class PersistentInvoker
     result = command.call
 
     if result.success?
-      next_command.update!(executed: true)
+      next_command.update!(executed: true, command_data: command.to_h)
     end
 
     result
+  end
+
+  def can_undo?
+    CommandHistory.exists?(user: @user, executed: true)
+  end
+
+  def can_redo?
+    CommandHistory.exists?(user: @user, executed: false)
   end
 
   private
@@ -323,22 +329,34 @@ class PersistentInvoker
   end
 end
 
-# Commands must implement serialization
+# Commands must implement serialization, including the backup taken by #call:
+# undo runs in another request, on a rebuilt command
 module Serializable
+  extend ActiveSupport::Concern
+
   def to_h
     {
       post_id: @post.id,
-      attributes: @attributes
+      attributes: @attributes,
+      original_values: @original_values
     }
   end
 
-  def self.from_h(data)
-    post = Post.find(data['post_id'])
-    new(post: post, attributes: data['attributes'])
+  def restore_backup(values)
+    @original_values = values
+    self
+  end
+
+  class_methods do
+    def from_h(data)
+      post = Post.find(data['post_id'])
+      new(post: post, attributes: data['attributes']).restore_backup(data['original_values'])
+    end
   end
 end
 
-class EditPostCommand < ApplicationCommand
+# The delta version (strategy 3), which keeps @original_values
+class Posts::EditCommand < ApplicationCommand
   include Serializable
   # ...
 end
@@ -350,12 +368,16 @@ end
 
 ```ruby
 class PostsController < ApplicationController
+  helper_method :invoker
+
   def edit
     @post = Post.find(params[:id])
+    authorize @post
   end
 
   def update
     @post = Post.find(params[:id])
+    authorize @post
 
     command = Posts::EditCommand.new(
       post: @post,
@@ -365,27 +387,29 @@ class PostsController < ApplicationController
     result = invoker.execute(command)
 
     if result.success?
-      redirect_to @post, notice: "Post updated. #{undo_link}"
+      redirect_to @post, notice: "Post updated"
     else
       render :edit, status: :unprocessable_entity
     end
   end
 
   def undo
+    authorize Post, :undo?
     result = invoker.undo
 
     if result.success?
-      redirect_to posts_path, notice: "Last action undone. #{redo_link}"
+      redirect_to posts_path, notice: "Last action undone"
     else
       redirect_to posts_path, alert: result.failure
     end
   end
 
   def redo
+    authorize Post, :redo?
     result = invoker.redo
 
     if result.success?
-      redirect_to posts_path, notice: "Action redone. #{undo_link}"
+      redirect_to posts_path, notice: "Action redone"
     else
       redirect_to posts_path, alert: result.failure
     end
@@ -394,19 +418,7 @@ class PostsController < ApplicationController
   private
 
   def invoker
-    @invoker ||= CommandInvoker.new
-    session[:command_invoker_state] = Marshal.dump(@invoker)
-    @invoker
-  end
-
-  def undo_link
-    return unless invoker.can_undo?
-    helpers.link_to("Undo", undo_posts_path, method: :post)
-  end
-
-  def redo_link
-    return unless invoker.can_redo?
-    helpers.link_to("Redo", redo_posts_path, method: :post)
+    @invoker ||= PersistentInvoker.new(user: current_user)
   end
 
   def post_params
@@ -435,14 +447,14 @@ end
     <%= button_to "Undo",
                   undo_posts_path,
                   method: :post,
-                  disabled: !@invoker&.can_undo?,
+                  disabled: !invoker.can_undo?,
                   data: { turbo_frame: "_top" },
                   class: "btn btn-secondary" %>
 
     <%= button_to "Redo",
                   redo_posts_path,
                   method: :post,
-                  disabled: !@invoker&.can_redo?,
+                  disabled: !invoker.can_redo?,
                   data: { turbo_frame: "_top" },
                   class: "btn btn-secondary" %>
   <% end %>
@@ -592,14 +604,14 @@ end
 class PublishCommand < ApplicationCommand
   def call
     @post.update!(published: true)
-    @newsletter_job_id = SendNewsletterJob.perform_later(@post).job_id
+    @newsletter_job_id = SendNewsletterJob.perform_later(@post.id).job_id
     Success(@post)
   end
 
   def undo
     @post.update!(published: false)
     # Cancel job if still pending
-    Solid::Queue::Job.find(@newsletter_job_id).cancel if @newsletter_job_id
+    SolidQueue::Job.find_by(active_job_id: @newsletter_job_id)&.discard
     Success(@post)
   end
 end
@@ -618,6 +630,7 @@ end
 def call
   @backup = @post.attributes.dup.freeze
   @post.update!(@attributes)
+  Success(@post)
 end
 ```
 

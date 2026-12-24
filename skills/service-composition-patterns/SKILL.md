@@ -14,7 +14,7 @@ The core distinction:
 
 ```
 Leaf Service    — one responsibility, no side effects, always returns Success/Failure
-Orchestrator    — coordinates leaf services, owns flow, manages side effects and transactions
+Orchestrator    — coordinates leaf services, owns flow and transactions; side effects stay in the controller
 ```
 
 ## Leaf vs Orchestrator
@@ -29,7 +29,7 @@ Orchestrator    — coordinates leaf services, owns flow, manages side effects a
 **Orchestrator Service** — coordinates leaf services:
 - Calls 2+ leaf services in sequence via `yield`
 - Controls transaction boundaries
-- Decides where side effects go (or delegates up to the controller)
+- Leaves side effects (mail, jobs, broadcasts) to the controller
 - Returns an aggregated result
 
 ## Pattern 1: Dependency Injection with `self.build()`
@@ -69,6 +69,11 @@ end
 **In tests — inject doubles, never stub internal calls:**
 ```ruby
 RSpec.describe Auth::JwtAuthenticator do
+  include Dry::Monads[:result]  # Success() / Failure() in the spec
+
+  let(:user) { build(:user) }
+  let(:decoded_payload) { { email: user.email } }
+
   subject(:service) do
     described_class.new(
       decoder:         instance_double(Auth::JwtDecoder,     call: Success(decoded_payload)),
@@ -98,8 +103,18 @@ module Payments
   class CheckoutService < ApplicationService
     include Dry::Monads[:result, :do]
 
-    def call(user:, cart:, payment_token:)
-      order   = yield Orders::CreateService.call(user:, cart:)
+    attr_reader :user, :cart, :payment_token
+
+    # Pass the pending order to retry a payment that failed
+    def initialize(user:, cart:, payment_token:, order: nil)
+      @user          = user
+      @cart          = cart
+      @payment_token = payment_token
+      @order         = order
+    end
+
+    def call
+      order   = @order || yield(Orders::CreateService.call(user:, cart:))
       charge  = yield Payments::ChargeService.call(order:, token: payment_token)
       receipt = yield Receipts::GenerateService.call(order:, charge:)
       Success({ order:, charge:, receipt: })
@@ -108,7 +123,7 @@ module Payments
 end
 ```
 
-If `ChargeService` returns `Failure([:payment, "Card declined"])`, `CheckoutService#call` immediately returns that same `Failure` — `GenerateService` is never called.
+If `ChargeService` returns `Failure([:payment, "Card declined"])`, `CheckoutService#call` immediately returns that same `Failure` — `GenerateService` is never called. The order is already saved and stays pending: retry with `order:`, so a second attempt does not create a second order.
 
 **Typed failures carry context up the chain:**
 ```ruby
@@ -133,7 +148,7 @@ Caller level        Where the side effect lives
 ─────────────────────────────────────────────────
 1-2 effects         Controller — explicit after result.success?
 3+ effects          @event_dispatcher_agent — dispatch event
-Transactional       Orchestrator — inside transaction block only
+Transactional       Outbox row written inside the transaction (outbox-pattern skill)
 ```
 
 ```ruby
@@ -166,26 +181,33 @@ module CalCom
   class CreateManagedUserService < ApplicationService
     include Dry::Monads[:result, :do]
 
-    def call(user)
+    def initialize(user)
+      @user = user
+    end
+
+    def call
       # 1. External call first — can be compensated if DB fails
-      external_id = yield create_external_user(user)
+      external_id = yield create_external_user(@user)
 
       # 2. DB transaction second
       ActiveRecord::Base.transaction do
-        account = yield persist_account(user, external_id)
+        account = yield persist_account(@user, external_id)
         yield create_schedule(account)
         yield create_event_type(account)
         Success(account)
-      rescue StandardError
-        delete_external_user(external_id)   # compensate on DB failure
-        raise ActiveRecord::Rollback
       end
+    rescue Dry::Monads::Do::Halt            # a yielded Failure; the transaction already rolled back
+      delete_external_user(external_id) if external_id
+      raise                                 # do-notation turns it into that Failure
+    rescue ActiveRecord::ActiveRecordError => e
+      delete_external_user(external_id) if external_id
+      Failure([:persistence, e.message])
     end
   end
 end
 ```
 
-**Rule:** Never commit the DB first and then call the external API — you cannot roll back a committed write.
+**Rule:** Never commit the DB first and then call the external API — you cannot roll back a committed write. Payments are the exception: save a pending order first and charge it afterwards (Pattern 2), because a charge without an order is worse than an unpaid order.
 
 ## Pattern 5: ErrorsHandler — Mapping Failures to HTTP
 
@@ -203,7 +225,7 @@ module Auth
     def self.call(failure)
       type     = failure.is_a?(Array) ? failure.first : failure
       mapping  = FAILURE_MAP.fetch(type, { status: :unprocessable_entity, code: :service_error })
-      { status: mapping[:status], payload: { success: false, error: mapping[:code] } }
+      { status: mapping[:status], payload: { error: { code: mapping[:code], message: I18n.t("errors.#{mapping[:code]}") } } }
     end
   end
 end
@@ -211,7 +233,7 @@ end
 # Controller
 result = Auth::JwtAuthenticator.build.call(token:, locale:)
 if result.success?
-  render json: { user: result.value! }, status: :ok
+  render json: { user: UserSerializer.render_as_hash(result.value![:user]) }, status: :ok
 else
   resp = Auth::ErrorsHandler.call(result.failure)
   render json: resp[:payload], status: resp[:status]
@@ -230,7 +252,7 @@ See `error-handling-patterns` skill for the full error hierarchy, Sentry integra
 4. **ErrorsHandler with side effects** — sending emails or creating records inside the failure mapper
 5. **In-place mutation** — service modifies the passed object (`user.assign_attributes(...)`) and also returns it, making data flow opaque
 6. **Missing rescue on transaction** — `ActiveRecord::RecordInvalid` bubbling out of the `transaction` block uncaught
-7. **Missing do-notation include** — using `yield` without `include Dry::Monads[:result, :do]` causes silent bugs
+7. **Missing do-notation include** — using `yield` without `include Dry::Monads[:result, :do]` raises LocalJumpError (no block given)
 
 ## Related Skills
 

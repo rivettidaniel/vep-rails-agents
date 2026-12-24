@@ -8,7 +8,7 @@ allowed-tools: Read, Glob, Grep
 
 ## Overview
 
-Rails 8 follows "convention over configuration" with a layered architecture that separates concerns. This skill guides architectural decisions for clean, maintainable code.
+Rails 8 follows "convention over configuration" with a layered architecture that separates concerns. This skill guides architectural decisions for clean, maintainable code. Details: `reference/layer-interactions.md`, `service-patterns.md`, `query-patterns.md`, `error-handling.md` and `testing-strategy.md` in the same folder.
 
 ## Architecture Decision Tree
 
@@ -122,7 +122,7 @@ EMAIL FLOWS:
 | **Policy** | Authorization rules | Business logic |
 | **Component** | Reusable UI encapsulation | Business logic |
 | **Job** | Async processing | HTTP, display logic |
-| **Form** | Complex form handling | Persistence logic |
+| **Form** | Complex form handling, multi-model save | Side effects (mail, jobs) |
 | **Mailer** | Email composition | Business logic |
 | **Channel** | WebSocket communication | Business logic |
 
@@ -144,7 +144,7 @@ app/
 ├── presenters/          # View formatting
 ├── queries/             # Complex queries
 ├── services/            # Business logic
-│   └── result.rb        # Shared Result class
+│   └── application_service.rb  # Base class (dry-monads Result)
 └── views/
     └── layouts/
         └── mailer.html.erb  # Email layout
@@ -164,6 +164,7 @@ Controllers should only:
 # GOOD: Thin controller
 class OrdersController < ApplicationController
   def create
+    authorize Order
     result = Orders::CreateService.new.call(
       user: current_user,
       params: order_params
@@ -172,6 +173,7 @@ class OrdersController < ApplicationController
     if result.success?
       redirect_to result.value!, notice: t(".success")
     else
+      @order = Order.new(order_params)
       flash.now[:alert] = result.failure
       render :new, status: :unprocessable_entity
     end
@@ -267,10 +269,12 @@ end
 # KEEP IT SIMPLE
 class UsersController < ApplicationController
   def update
+    authorize @user
+
     if @user.update(user_params)
       redirect_to @user
     else
-      render :edit
+      render :edit, status: :unprocessable_entity
     end
   end
 end
@@ -281,8 +285,8 @@ end
 | Signal | Action |
 |--------|--------|
 | Same code in 3+ places | Extract to concern/service |
-| Controller action > 15 lines | Extract to service |
-| Model > 300 lines | Extract concerns |
+| Controller action > 10 lines | Extract to service |
+| Model > 150 lines | Extract concerns |
 | Complex conditionals | Extract to policy/service |
 | Query joins 3+ tables | Extract to query object |
 | Form spans multiple models | Extract to form object |
@@ -398,7 +402,7 @@ Database-backed caching, no Redis required.
 |--------------|---------|----------|
 | God Model | Model > 500 lines | Extract services/concerns |
 | Fat Controller | Logic in controllers | Move to services |
-| Callback Hell | Complex model callbacks | Use services |
+| Callback Hell | Side effects in model callbacks | Explicit in the controller; `ApplicationEvent.dispatch` for 3+ |
 | Helper Soup | Massive helper modules | Use presenters/components |
 | N+1 Queries | Unoptimized queries | Use `.includes()`, query objects |
 | Stringly Typed | Magic strings everywhere | Use constants, enums |
@@ -441,8 +445,8 @@ Database-backed caching, no Redis required.
 
 | Signal | Action |
 |--------|--------|
-| Model > 300 lines | Extract concern or service |
-| Controller action > 15 lines | Extract service |
+| Model > 150 lines | Extract concern or service |
+| Controller action > 10 lines | Extract service |
 | View logic in helpers | Use presenter |
 | Repeated query patterns | Extract query object |
 | Complex partial with logic | Use ViewComponent |

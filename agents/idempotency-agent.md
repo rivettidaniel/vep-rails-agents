@@ -76,17 +76,25 @@ end
 ```ruby
 # app/models/idempotency_record.rb
 class IdempotencyRecord < ApplicationRecord
-  validates :idempotency_key, presence: true  # uniqueness comes from the DB index, see create_lock!
+  # Longer than the slowest operation: after this, a lock left by a dead process can be taken over
+  STALE_AFTER = 10.minutes
 
-  # Safe under concurrent requests: the loser of the race reads the winner's record
-  def self.create_lock!(key, ttl:)
+  enum :status, { locked: "locked", completed: "completed" }
+
+  validates :idempotency_key, presence: true  # uniqueness comes from the DB index, see claim
+
+  # Returns the record to the one caller that may run the operation, nil to everyone else
+  def self.claim(key, ttl:)
     create!(
       idempotency_key: key,
-      status: :locked,
-      expires_at: ttl.from_now
+      status:          :locked,
+      expires_at:      ttl.from_now
     )
   rescue ActiveRecord::RecordNotUnique
-    find_by!(idempotency_key: key)
+    # The UPDATE is atomic, so only one caller can take over a stale lock
+    taken = locked.where(idempotency_key: key, updated_at: ..STALE_AFTER.ago)
+                  .update_all(updated_at: Time.current)
+    find_by!(idempotency_key: key) if taken == 1
   end
 end
 ```
@@ -97,6 +105,8 @@ end
 # app/services/idempotent/execute_service.rb
 module Idempotent
   class ExecuteService < ApplicationService
+    TRANSIENT = %i[external_service rate_limited timeout].freeze  # Failure([code, message])
+
     # ApplicationService.call forwards the block to `new`; this service needs it in `call`
     def self.call(**options, &block) = new(**options).call(&block)
 
@@ -107,24 +117,15 @@ module Idempotent
     end
 
     def call(&block)
-      return deserialize_result(existing.cached_result) if existing&.completed?
+      return cached_or_in_progress if IdempotencyRecord.completed.exists?(idempotency_key: key)
 
+      # The Redis lock can expire, so the DB record decides who runs the operation
       with_redis_lock do
-        existing_after_lock = IdempotencyRecord.find_by(idempotency_key: key)
-        return deserialize_result(existing_after_lock.cached_result) if existing_after_lock&.completed?
-
-        record = IdempotencyRecord.create_lock!(key, ttl: ttl)
-        result = block.call
-
-        record.update!(
-          status: :completed,
-          cached_result: serialize_result(result),
-          completed_at: Time.current
-        )
-        result
+        record = IdempotencyRecord.claim(key, ttl: ttl)
+        record ? execute_and_cache(record, &block) : cached_or_in_progress
       end
-    rescue RedisLockError => e
-      Failure("Request already in progress — retry after #{lock_ttl} seconds")
+    rescue RedisLock::LockError
+      in_progress
     rescue StandardError => e
       Failure(e.message)
     end
@@ -133,8 +134,25 @@ module Idempotent
 
     attr_reader :key, :ttl, :lock_ttl
 
-    def existing
-      @existing ||= IdempotencyRecord.find_by(idempotency_key: key)
+    def cached_or_in_progress
+      record = IdempotencyRecord.find_by(idempotency_key: key)
+      record&.completed? ? deserialize_result(record.cached_result) : in_progress
+    end
+
+    def in_progress = Failure("Request already in progress — retry in #{lock_ttl.to_i} seconds")
+
+    def execute_and_cache(record)
+      result = yield
+      if transient?(result)
+        record.destroy!  # not cached: the client can retry with the same key
+      else
+        record.update!(status: :completed, cached_result: serialize_result(result), completed_at: Time.current)
+      end
+      result
+    end
+
+    def transient?(result)
+      result.failure? && TRANSIENT.include?(Array(result.failure).first)
     end
 
     def with_redis_lock(&block)
@@ -207,7 +225,7 @@ end
 
 ## Boundaries
 
-- ✅ **Always:** Cache both `Success` and `Failure` results, set TTL on records, use Redis lock + DB constraint, write specs for duplicate and concurrent paths
+- ✅ **Always:** Cache `Success` and definitive `Failure` results (never temporary ones), answer "in progress" while the key is locked, set TTL on records, use Redis lock + DB constraint, write specs for duplicate and concurrent paths
 - ⚠️ **Ask first:** Before changing TTL for payment operations (compliance may require longer retention), before removing idempotency from a webhook endpoint
 - 🚫 **Never:** Re-execute a completed idempotency key, store raw passwords/tokens in `cached_result`, use idempotency keys without expiry
 

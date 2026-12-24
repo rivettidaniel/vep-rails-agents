@@ -192,6 +192,8 @@ ApprovalChain.build.approve(purchase_order)
 ```ruby
 # Base validator
 class ValidationHandler
+  include Dry::Monads[:result]
+
   attr_reader :successor
 
   def initialize(successor: nil)
@@ -440,7 +442,7 @@ class AuthenticationErrorHandler < ErrorHandler
   end
 
   def process_error(error, context)
-    context[:controller].redirect_to login_path, alert: 'Please log in'
+    context[:controller].redirect_to context[:controller].login_path, alert: 'Please log in'
   end
 end
 
@@ -452,7 +454,7 @@ class NotFoundErrorHandler < ErrorHandler
   end
 
   def process_error(error, context)
-    context[:controller].render file: 'public/404.html', status: :not_found
+    context[:controller].render file: Rails.root.join('public/404.html'), layout: false, status: :not_found
   end
 end
 
@@ -484,7 +486,8 @@ end
 
 # Usage in ApplicationController
 class ApplicationController < ActionController::Base
-  rescue_from StandardError do |error|
+  # List only the errors the chain knows: StandardError would turn ParameterMissing (400) into a 500
+  rescue_from ActiveRecord::RecordInvalid, ActiveRecord::RecordNotFound, AuthenticationError do |error|
     ErrorHandlerChain.build.handle(error, { controller: self })
   end
 end
@@ -630,8 +633,10 @@ RSpec.describe ManagerApprovalHandler do
       end
 
       it 'does not call successor' do
-        subject.approve(order)
-        # No successor called
+        successor = instance_double(DirectorApprovalHandler)
+        expect(successor).not_to receive(:approve)
+
+        described_class.new(successor: successor).approve(order)
       end
     end
 
@@ -754,7 +759,7 @@ end
 # Logic in service
 class Service
   def process(user, request)
-    chain = user.premium? ? ChainBuilder.build_premium : ChainBuilder.build_standard
+    chain = user.premium? ? GoodChainBuilder.build_premium : GoodChainBuilder.build_standard
     chain.handle(request)
   end
 end
@@ -831,6 +836,12 @@ end
 
 ```ruby
 class DiscountHandler
+  attr_reader :successor
+
+  def initialize(successor: nil)
+    @successor = successor
+  end
+
   def calculate(order)
     if applies_to?(order)
       apply_discount(order)
@@ -867,13 +878,19 @@ end
 
 ```ruby
 class ModerationHandler
+  attr_reader :successor
+
+  def initialize(successor: nil)
+    @successor = successor
+  end
+
   def moderate(content)
     if violates?(content)
       take_action(content)
     elsif successor
       successor.moderate(content)
     else
-      approve(content)
+      content.approve!
     end
   end
 end
@@ -903,26 +920,32 @@ end
 
 ```ruby
 class AuthorizationHandler
+  attr_reader :successor
+
+  def initialize(successor: nil)
+    @successor = successor
+  end
+
   def authorize(user, resource)
     if can_authorize?(user, resource)
-      grant_access
+      true
     elsif successor
       successor.authorize(user, resource)
     else
-      deny_access
+      false # deny by default
     end
   end
 end
 
 class OwnerAuthorizationHandler < AuthorizationHandler
   def can_authorize?(user, resource)
-    resource.owner == user
+    user.present? && resource.owner == user
   end
 end
 
 class AdminAuthorizationHandler < AuthorizationHandler
   def can_authorize?(user, resource)
-    user.admin?
+    user&.admin? || false
   end
 end
 ```

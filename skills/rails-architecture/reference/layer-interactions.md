@@ -22,7 +22,7 @@ class EventsController < ApplicationController
       # 3. Delegate to Service
       result = Events::CreateService.new.call(
         account: current_account,
-        params: @form.attributes
+        params: @form.attributes.symbolize_keys
       )
 
       if result.success?
@@ -88,9 +88,9 @@ module Events
         update_account_stats(account)
       end
 
-      success(event)
+      Success(event)
     rescue ActiveRecord::RecordInvalid => e
-      failure(e.message, :validation_error)
+      Failure(e.message)
     end
 
     private
@@ -98,8 +98,9 @@ module Events
     def attach_vendors(event, vendor_ids)
       return if vendor_ids.blank?
 
-      vendor_ids.each do |vendor_id|
-        event.event_vendors.create!(vendor_id: vendor_id)
+      # Through the account: ids sent by the client may belong to another tenant
+      event.account.vendors.where(id: vendor_ids).each do |vendor|
+        event.event_vendors.create!(vendor: vendor)
       end
     end
 
@@ -123,7 +124,7 @@ class Event < ApplicationRecord
   validates :name, presence: true
   validates :event_date, presence: true
 
-  enum :event_type, { wedding: 0, corporate: 1, private: 2 }
+  enum :event_type, { wedding: 0, corporate: 1, private_party: 2 }
   enum :status, { draft: 0, confirmed: 1, completed: 2, cancelled: 3 }
 
   scope :upcoming, -> { where("event_date >= ?", Date.current) }
@@ -136,8 +137,12 @@ end
 ```ruby
 # app/policies/event_policy.rb
 class EventPolicy < ApplicationPolicy
+  def index?
+    user.present?
+  end
+
   def create?
-    user.account_id.present?
+    user&.account_id.present?
   end
 
   def show?
@@ -148,14 +153,20 @@ class EventPolicy < ApplicationPolicy
     owner? && !record.completed?
   end
 
+  def destroy?
+    owner?
+  end
+
   private
 
   def owner?
-    record.account_id == user.account_id
+    user.present? && record.account_id == user.account_id
   end
 
   class Scope < ApplicationPolicy::Scope
     def resolve
+      return scope.none unless user
+
       scope.where(account_id: user.account_id)
     end
   end
@@ -173,7 +184,7 @@ class EventCreatedJob < ApplicationJob
     event = Event.find(event_id)
 
     # Send email notification
-    EventMailer.created(event).deliver_later
+    EventMailer.created(event).deliver_now
 
     # Broadcast to dashboard
     DashboardChannel.broadcast_stats(event.account)
@@ -208,8 +219,8 @@ end
 ### 8. Query Object (Complex Queries)
 
 ```ruby
-# app/queries/dashboard_stats_query.rb
-class DashboardStatsQuery
+# app/queries/account_dashboard_query.rb
+class AccountDashboardQuery
   attr_reader :account
 
   def initialize(account:)
@@ -245,7 +256,7 @@ end
 
 ```ruby
 # app/presenters/event_presenter.rb
-class EventPresenter < BasePresenter
+class EventPresenter < ApplicationPresenter
   STATUS_COLORS = {
     draft: "bg-slate-100 text-slate-800",
     confirmed: "bg-green-100 text-green-800",
@@ -270,6 +281,10 @@ class EventPresenter < BasePresenter
   end
 
   private
+
+  def not_specified_span
+    tag.span(I18n.t("presenters.common.not_specified"), class: "text-slate-400 italic")
+  end
 
   def status_text
     I18n.t("activerecord.attributes.event/statuses.#{status}")
@@ -315,7 +330,7 @@ end
 
   <footer class="mt-4 flex gap-2">
     <%= link_to t("common.view"), event, class: "btn btn-primary" %>
-    <% if policy(event.model).edit? %>
+    <% if helpers.policy(event.model).edit? %>
       <%= link_to t("common.edit"), edit_event_path(event), class: "btn btn-secondary" %>
     <% end %>
   </footer>
@@ -332,7 +347,7 @@ class DashboardChannel < ApplicationCable::Channel
   end
 
   def self.broadcast_stats(account)
-    stats = DashboardStatsQuery.new(account: account).call
+    stats = AccountDashboardQuery.new(account: account).call
 
     broadcast_to(account, {
       type: "stats_update",
@@ -347,8 +362,8 @@ end
 ### Who Can Call Whom
 
 ```
-Controller → Service, Query, Policy, Form
-Service    → Model, Query, Job, Mailer, Channel
+Controller → Service, Query, Policy, Form, Job, Mailer, Channel, ApplicationEvent
+Service    → Model, Query, Service
 Query      → Model (read-only)
 Job        → Service, Mailer, Channel
 Presenter  → Model (read-only)
@@ -390,7 +405,7 @@ Request → Controller → Query → Presenter → Component → Response
 ### Pattern 4: Real-time Updates
 
 ```
-Service → Channel → WebSocket → Client
+Controller → Channel → WebSocket → Client
        ↘ Job (async)
 ```
 

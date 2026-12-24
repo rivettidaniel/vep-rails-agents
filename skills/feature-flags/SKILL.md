@@ -62,8 +62,8 @@ end
 # app/constraints/admin_constraint.rb
 class AdminConstraint
   def matches?(request)
-    return false unless request.session[:user_id]
-    User.find_by(id: request.session[:user_id])&.admin?
+    # Same cookie as the authentication-flow skill. With Devise: request.env["warden"].user&.admin?
+    Session.find_by(id: request.cookie_jar.signed[:session_id])&.user&.admin? || false
   end
 end
 ```
@@ -108,8 +108,8 @@ Flag checks inside a service are fine — but side effects (mailers, jobs) stay 
 # ✅ Service only decides — no side effects
 class Orders::CreateService < ApplicationService
   def call
-    order = Order.create!(order_attributes)
-    Success(order)
+    order = Order.new(order_attributes)
+    order.save ? Success(order) : Failure(order.errors.full_messages.to_sentence)
   end
 end
 
@@ -139,10 +139,13 @@ end
 module FeatureFlaggable
   extend ActiveSupport::Concern
 
+  included do
+    helper_method :feature_enabled?
+  end
+
   def feature_enabled?(flag)
     Flipper.enabled?(flag, current_user)
   end
-  helper_method :feature_enabled?
 end
 
 # In view: <% if feature_enabled?(:new_dashboard) %>
@@ -183,29 +186,15 @@ Flipper[:dark_mode].enabled?(user)
 ### Preloading flags to avoid N+1 in views
 
 ```ruby
-# app/controllers/application_controller.rb
-before_action :preload_feature_flags
-
-private
-
-def preload_feature_flags
-  Flipper.preload([:new_dashboard, :new_checkout, :dark_mode])
-end
+# Nothing to add: Flipper's Rails engine preloads and memoizes every flag per request.
+# config/application.rb, only to change the defaults:
+config.flipper.preload = true   # or an array of flag names when there are hundreds
+config.flipper.memoize = true
 ```
 
 ## Actor Requirements
 
-Flipper requires actors to respond to `flipper_id`:
-
-```ruby
-# app/models/user.rb
-class User < ApplicationRecord
-  # Flipper uses this as the unique actor identifier
-  def flipper_id
-    "User:#{id}"
-  end
-end
-```
+Flipper requires actors to respond to `flipper_id`. Its Rails engine already adds it to every ActiveRecord model (`"User;42"`), so do not define it. Overriding it changes the id: users already enabled lose their flags and percentage rollouts pick other users. For actors that are not records, include `Flipper::Identifier`.
 
 ## Seeding Flags in Development
 
@@ -232,13 +221,9 @@ end
 
 ```ruby
 # spec/rails_helper.rb
-RSpec.configure do |config|
-  config.before(:each) do
-    # Reset all flags between tests
-    Flipper.instance_variable_set(:@adapter, nil)
-    Flipper.configure { |c| c.adapter { Flipper::Adapters::Memory.new } }
-  end
-end
+# Nothing to configure: in the test env Flipper loads flipper/test_help, which uses a
+# shared Memory adapter and resets all flags before each example.
+# Do not call config.adapter here: a new Memory adapter per thread hides flags from system specs.
 ```
 
 Flag behavior lives in the **controller**, not the service — test it with a request spec:
@@ -290,9 +275,9 @@ end
 
 - [ ] `flipper-active_record` in Gemfile + migration run
 - [ ] Groups registered in initializer (`Flipper.register`)
-- [ ] `flipper_id` defined on User model
+- [ ] `flipper_id` not overridden on User (Flipper defines it)
 - [ ] Admin UI mounted with auth constraint (never public)
-- [ ] Flags preloaded in ApplicationController to prevent N+1
+- [ ] `config.flipper.preload` left on (default) to prevent N+1
 - [ ] Flags seeded in `db/seeds.rb` for development
 - [ ] Tests use `Flipper::Adapters::Memory` (not ActiveRecord)
 - [ ] Flags disabled / cleaned up after full rollout (no dead flags)

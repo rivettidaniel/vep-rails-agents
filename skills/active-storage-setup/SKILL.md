@@ -22,7 +22,7 @@ bin/rails active_storage:install
 bin/rails db:migrate
 
 # Add image processing
-bundle add image_processing
+bundle add image_processing ruby-vips   # 2.x no longer installs ruby-vips; libvips must be on the machine
 ```
 
 ## Configuration
@@ -39,14 +39,14 @@ test:
   service: Disk
   root: <%= Rails.root.join("tmp/storage") %>
 
-amazon:
+amazon:   # needs gem "aws-sdk-s3", require: false
   service: S3
   access_key_id: <%= Rails.application.credentials.dig(:aws, :access_key_id) %>
   secret_access_key: <%= Rails.application.credentials.dig(:aws, :secret_access_key) %>
   region: eu-west-1
   bucket: <%= Rails.application.credentials.dig(:aws, :bucket) %>
 
-google:
+google:   # needs gem "google-cloud-storage", require: false
   service: GCS
   credentials: <%= Rails.root.join("config/gcs-credentials.json") %>
   project: my-project
@@ -85,8 +85,9 @@ end
 ```ruby
 # app/models/event.rb
 class Event < ApplicationRecord
-  has_many_attached :photos
-
+  has_many_attached :photos do |attachable|
+    attachable.variant :thumb, resize_to_fill: [200, 200]
+  end
   has_many_attached :documents do |attachable|
     attachable.variant :preview, resize_to_limit: [200, 200]
   end
@@ -120,7 +121,7 @@ RSpec.describe User, type: :model do
 
     it "attaches an avatar" do
       user.avatar.attach(
-        io: File.open(Rails.root.join("spec/factories/files/avatar.jpg")),
+        io: File.open(Rails.root.join("spec/fixtures/files/avatar.jpg")),
         filename: "avatar.jpg",
         content_type: "image/jpeg"
       )
@@ -130,12 +131,12 @@ RSpec.describe User, type: :model do
 
     it "generates variants" do
       user.avatar.attach(
-        io: File.open(Rails.root.join("spec/factories/files/avatar.jpg")),
+        io: File.open(Rails.root.join("spec/fixtures/files/avatar.jpg")),
         filename: "avatar.jpg",
         content_type: "image/jpeg"
       )
 
-      expect(user.avatar.variant(:thumb)).to be_present
+      expect(user.avatar.variant(:thumb).processed.image).to be_attached
     end
   end
 end
@@ -152,7 +153,7 @@ FactoryBot.define do
     trait :with_avatar do
       after(:build) do |user|
         user.avatar.attach(
-          io: File.open(Rails.root.join("spec/factories/files/avatar.jpg")),
+          io: File.open(Rails.root.join("spec/fixtures/files/avatar.jpg")),
           filename: "avatar.jpg",
           content_type: "image/jpeg"
         )
@@ -336,6 +337,7 @@ end
 ```ruby
 class UsersController < ApplicationController
   def remove_avatar
+    authorize @user, :update?
     @user.avatar.purge
     redirect_to edit_user_path(@user), notice: "Avatar removed"
   end
@@ -343,6 +345,7 @@ end
 
 # For Turbo Stream
 def remove_avatar
+  authorize @user, :update?
   @user.avatar.purge
   respond_to do |format|
     format.turbo_stream { render turbo_stream: turbo_stream.remove("avatar-preview") }
@@ -365,7 +368,7 @@ end
     <% if @user.avatar.attached? %>
       <div class="mt-2">
         <%= image_tag @user.avatar.variant(:thumb), class: "rounded" %>
-        <%= link_to "Remove", remove_avatar_user_path(@user), method: :delete %>
+        <%= link_to "Remove", remove_avatar_user_path(@user), data: { turbo_method: :delete } %>
       </div>
     <% end %>
   </div>
@@ -387,9 +390,11 @@ end
       <div class="grid grid-cols-4 gap-2 mt-2">
         <% @event.photos.each do |photo| %>
           <div class="relative">
+            <%# Keeps this photo: assigning photos replaces the whole collection %>
+            <%= f.hidden_field :photos, multiple: true, value: photo.signed_id if photo.blob.persisted? %>
             <%= image_tag photo.variant(:thumb), class: "rounded" %>
-            <%= button_to "×", remove_photo_event_path(@event, photo_id: photo.id),
-                          method: :delete, class: "absolute top-0 right-0" %>
+            <%= link_to "×", remove_photo_event_path(@event, photo_id: photo.id),
+                        data: { turbo_method: :delete }, class: "absolute top-0 right-0" %>
           </div>
         <% end %>
       </div>
@@ -406,6 +411,8 @@ end
 
 ```javascript
 // app/javascript/application.js
+// importmap: first add to config/importmap.rb
+//   pin "@rails/activestorage", to: "activestorage.esm.js"
 import * as ActiveStorage from "@rails/activestorage"
 ActiveStorage.start()
 ```
@@ -414,6 +421,9 @@ ActiveStorage.start()
 
 ```erb
 <%= form_with model: @event do |f| %>
+  <% @event.photos.each do |photo| %>
+    <%= f.hidden_field :photos, multiple: true, value: photo.signed_id if photo.blob.persisted? %>
+  <% end %>
   <%= f.file_field :photos, multiple: true, direct_upload: true %>
 <% end %>
 ```
@@ -483,13 +493,15 @@ user.avatar.byte_size
 ```ruby
 # In controller
 def download
-  @document = Document.find(params[:id])
+  @document = policy_scope(Document).find(params[:id])
+  authorize @document, :show?
   redirect_to rails_blob_path(@document.file, disposition: "attachment")
 end
 
-# Or stream directly
+# Or send it through the app (reads the whole file into memory: small files only)
 def download
-  @document = Document.find(params[:id])
+  @document = policy_scope(Document).find(params[:id])
+  authorize @document, :show?
   send_data @document.file.download,
             filename: @document.file.filename.to_s,
             content_type: @document.file.content_type
@@ -510,13 +522,12 @@ Event.with_attached_photos.with_attached_documents
 
 ### Preloading Variants
 
-```ruby
-# In controller
+# with_attached_* already eager loads the variant records
 @users = User.with_attached_avatar.limit(10)
 
-# Preload variants
-@users.each do |user|
-  user.avatar.variant(:thumb).processed if user.avatar.attached?
+# Generate the variant in a background job at upload time, not in the request
+has_one_attached :avatar do |attachable|
+  attachable.variant :thumb, resize_to_fill: [100, 100], preprocessed: true
 end
 ```
 

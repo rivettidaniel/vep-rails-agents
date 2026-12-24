@@ -70,7 +70,7 @@ end
 
 ## Rule: Dispatch Only from Controllers
 
-Events are dispatched explicitly from controllers (or services), never from models.
+Events are dispatched explicitly from controllers, never from models or services.
 
 ```ruby
 # ❌ Dispatch from model (hidden, automatic — same problems as callbacks)
@@ -147,11 +147,11 @@ module UserEvents
   end
 
   ApplicationEvent.on(:user_registered) do |user|
-    SlackNotifier.notify_team("New user: #{user.email}")
+    NotifyTeamJob.perform_later(user.id)  # HTTP call to Slack: enqueue it
   end
 
   ApplicationEvent.on(:user_registered) do |user|
-    CrmService.create_contact(user)
+    SyncCrmContactJob.perform_later(user.id)  # HTTP call: enqueue it
   end
 end
 ```
@@ -160,7 +160,10 @@ end
 
 ```ruby
 # config/initializers/events.rb
-Dir[Rails.root.join("app/events/**/*_events.rb")].each { |f| require f }
+# to_prepare: app/ classes are not autoloadable during initializers, and handlers must be registered again after a reload
+Rails.application.config.to_prepare do
+  Rails.autoloaders.main.eager_load_dir(Rails.root.join("app/events").to_s)
+end
 ```
 
 ### Step 4: Dispatch from Controller
@@ -225,14 +228,11 @@ end
 require "rails_helper"
 
 RSpec.describe "UserEvents" do
-  before { ApplicationEvent.clear(:user_registered) }
-
   describe ":user_registered" do
     let(:user) { create(:user) }
 
     it "sends welcome email" do
-      ApplicationEvent.on(:user_registered) { |u| WelcomeMailer.welcome(u).deliver_later }
-
+      # Uses the handlers registered in app/events/user_events.rb
       expect {
         ApplicationEvent.dispatch(:user_registered, user)
       }.to have_enqueued_mail(WelcomeMailer, :welcome)
@@ -241,11 +241,13 @@ RSpec.describe "UserEvents" do
     it "continues when one handler fails" do
       called = false
 
-      ApplicationEvent.on(:user_registered) { raise "boom" }
-      ApplicationEvent.on(:user_registered) { called = true }
+      ApplicationEvent.on(:failing_event) { raise "boom" }
+      ApplicationEvent.on(:failing_event) { called = true }
 
-      expect { ApplicationEvent.dispatch(:user_registered, user) }.not_to raise_error
+      expect { ApplicationEvent.dispatch(:failing_event) }.not_to raise_error
       expect(called).to be true
+    ensure
+      ApplicationEvent.clear(:failing_event)
     end
   end
 end

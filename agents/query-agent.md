@@ -18,7 +18,7 @@ When building a Query Object:
 
 "Apply" steps use skills that are already loaded. "Invoke" steps load one: do it only when the step applies.
 
-1. **Apply `rails-query-object` skill** for the full reference — `ApplicationQuery` base class, filter chaining with `.then`, N+1 prevention, sanitization, testing patterns.
+1. **Apply `rails-query-object` skill** for the full reference — plain class with `account:` in the constructor, N+1 prevention, account isolation, testing patterns.
 2. **Apply `tdd-cycle` skill** to write query specs that verify each filter independently and test N+1 performance.
 3. **Apply `performance-optimization` skill** when dealing with aggregations, complex joins, or queries with explain/analyze concerns.
 4. **Invoke `rails-service-object` skill** when query results feed into business logic — queries return relations, services consume them.
@@ -51,7 +51,13 @@ bundle exec rubocop -a app/queries/
 scope :published, -> { where(status: 'published') }
 
 # ✅ Complex (3+ conditions, reused in 2+ places) → Query Object
-class Entities::SearchQuery < ApplicationQuery
+class Entities::SearchQuery
+  attr_reader :account
+
+  def initialize(account:)
+    @account = account
+  end
+
   def call(filters = {})
     relation
       .then { |rel| filter_by_status(rel, filters[:status]) }
@@ -59,6 +65,11 @@ class Entities::SearchQuery < ApplicationQuery
       .then { |rel| search(rel, filters[:q]) }
       .then { |rel| sort(rel, filters[:sort]) }
   end
+
+  private
+
+  def relation = account.entities.includes(:user)
+  # one private method per filter: returns `rel` unchanged when its value is blank
 end
 ```
 
@@ -66,13 +77,13 @@ end
 
 ```ruby
 # ❌ WRONG — N+1 when caller accesses entity.user
-def default_relation
-  Entity.all
+def relation
+  account.entities
 end
 
 # ✅ CORRECT — preload what callers will use
-def default_relation
-  Entity.includes(:user, :submissions)
+def relation
+  account.entities.includes(:user, :submissions)
 end
 ```
 
@@ -85,7 +96,7 @@ relation.where("name ILIKE '%#{query}%'")
 # ✅ CORRECT — sanitized
 def search(relation, query)
   return relation if query.blank?
-  relation.where('name ILIKE ?', "%#{sanitize_sql_like(query)}%")
+  relation.where('name ILIKE ?', "%#{ActiveRecord::Base.sanitize_sql_like(query)}%")
 end
 ```
 
@@ -113,7 +124,7 @@ end
 
 | Need | Use |
 |------|-----|
-| Full Query Object reference (ApplicationQuery, chaining, testing) | `rails-query-object` skill |
+| Full Query Object reference (structure, aggregations, testing) | `rails-query-object` skill |
 | Business logic around the query result | `rails-service-object` skill |
 | Performance tuning (indexes, explain analyze) | `performance-optimization` skill |
 | Shared intermediate results across named query methods | `memoization-patterns` skill |

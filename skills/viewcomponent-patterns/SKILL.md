@@ -21,7 +21,7 @@ ViewComponents are Ruby objects for building reusable, testable view components:
 bundle add view_component
 
 # Generate component
-bin/rails generate component Card title
+bin/rails generate view_component:component Card title
 ```
 
 ## TDD Workflow
@@ -43,8 +43,7 @@ app/components/
 ├── application_component.rb    # Base class
 ├── card_component.rb
 ├── card_component.html.erb
-├── badge_component.rb
-├── badge_component.html.erb
+├── badge_component.rb          # inline #call, so no .html.erb (both together raise TemplateError)
 ├── table/
 │   ├── component.rb
 │   ├── component.html.erb
@@ -295,6 +294,7 @@ end
 
 ```ruby
 # app/components/modal_component.rb
+# Also needs modal_component.html.erb: without a template or #call, rendering raises TemplateError
 class ModalComponent < ApplicationComponent
   renders_one :trigger
   renders_one :title
@@ -320,6 +320,7 @@ end
 
 ```ruby
 # app/components/event_card_component.rb
+# Also needs event_card_component.html.erb with a root element of class "event-card" (used by the spec)
 class EventCardComponent < ApplicationComponent
   with_collection_parameter :event
 
@@ -469,6 +470,9 @@ end
 ## Previews (Development)
 
 ```ruby
+# config/application.rb (only test/components/previews is registered by default):
+#   config.view_component.previews.paths << Rails.root.join("spec/components/previews").to_s
+
 # spec/components/previews/badge_component_preview.rb
 class BadgeComponentPreview < ViewComponent::Preview
   def success

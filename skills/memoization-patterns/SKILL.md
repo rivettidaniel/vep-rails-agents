@@ -175,7 +175,7 @@ class DashboardStatsQuery
 
   # Memoized — called by multiple summary methods
   def published_events
-    @published_events ||= @account.events.published.to_a
+    @published_events ||= @account.events.published  # relation: size runs a COUNT instead of loading rows
   end
 
   def events_count
@@ -194,7 +194,7 @@ end
 
 ## 6. Request-Scoped Memoization with `CurrentAttributes`
 
-`CurrentAttributes` lives for the duration of a single request and is reset automatically. Use it to share expensive lookups across controllers, views, and mailers **without passing objects down the call chain**.
+`CurrentAttributes` lives for the duration of a single request and is reset automatically. Use it to share expensive lookups across controllers and views **without passing objects down the call chain**. Jobs and `deliver_later` mailers run outside the request, where `Current` is empty: pass them arguments.
 
 ```ruby
 # app/models/current.rb
@@ -239,7 +239,7 @@ end
 
 | Use `Current` | Use `@ivar` |
 |---------------|-------------|
-| Data shared across layers (controller → view → mailer) | Data local to one object |
+| Data shared across layers (controller → view → presenter) | Data local to one object |
 | Current user, account, tenant | Computed intermediaries in a service |
 | Feature flags / plan limits | Aggregated query results |
 
@@ -251,6 +251,7 @@ Presenters format data for views — they are constructed once per render and ma
 # app/presenters/event_presenter.rb
 class EventPresenter < ApplicationPresenter
   def initialize(event, current_user:)
+    super(event)
     @event = event
     @current_user = current_user
   end
@@ -269,7 +270,7 @@ class EventPresenter < ApplicationPresenter
 
   def can_edit?
     return @can_edit if defined?(@can_edit)
-    @can_edit = @current_user.admin? || @event.organizer == @current_user
+    @can_edit = EventPolicy.new(@current_user, @event).update?
   end
 
   private
@@ -466,7 +467,7 @@ RSpec.describe PostPresenter do
       expect(presenter.published?).to be false
 
       # Simulate a second call — should NOT re-query
-      expect(presenter).not_to receive(:published_at)
+      expect(post).not_to receive(:published_at)
       expect(presenter.published?).to be false
     end
   end
@@ -503,7 +504,7 @@ Rails.cache.fetch("key", expires_in: 5.minutes) { load_data }
 - [ ] Method called more than once? (otherwise skip memoization)
 - [ ] Return value can be `nil` or `false`? → use `defined?` guard
 - [ ] Method accepts arguments? → use Hash as cache key
-- [ ] Result shared across controller/view/mailer? → use `CurrentAttributes`
+- [ ] Result shared across controller/view? → use `CurrentAttributes` (empty in jobs and `deliver_later` mailers)
 - [ ] Needed across requests? → use `Rails.cache` instead
 - [ ] Long-lived object (worker, singleton)? → avoid instance variable memoization
 - [ ] Class-level cache? → wrap in Mutex or use `Rails.cache`

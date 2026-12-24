@@ -125,12 +125,12 @@ RSpec.describe UserMailer, type: :mailer do
 
     it "renders the HTML body" do
       expect(mail.html_part.body.to_s).to include("John")
-      expect(mail.html_part.body.to_s).to include("Welcome")
+      expect(mail.html_part.body.to_s).to include("Thanks for signing up")
     end
 
     it "renders the text body" do
       expect(mail.text_part.body.to_s).to include("John")
-      expect(mail.text_part.body.to_s).to include("Welcome")
+      expect(mail.text_part.body.to_s).to include("Thanks for signing up")
     end
 
     it "includes login link" do
@@ -162,18 +162,7 @@ end
 ### Testing Delivery
 
 ```ruby
-# spec/services/user_registration_service_spec.rb
-RSpec.describe UserRegistrationService do
-  describe "#call" do
-    it "sends welcome email" do
-      expect {
-        described_class.new.call(user_params)
-      }.to have_enqueued_mail(UserMailer, :welcome)
-    end
-  end
-end
-
-# Integration test
+# spec/requests/registrations_spec.rb — the controller sends the email, so test it here, not in the service spec
 RSpec.describe "User Registration", type: :request do
   it "sends welcome email after registration" do
     expect {
@@ -244,7 +233,7 @@ class NotificationMailer < ApplicationMailer
 
     mail(
       to: @recipient.email_address,
-      from: "#{@sender.name} <notifications@example.com>",
+      from: email_address_with_name("notifications@example.com", @sender.name),
       reply_to: @sender.email_address,
       subject: t(".subject", sender: @sender.name)
     )
@@ -449,7 +438,7 @@ end
 
 ## Delivery Methods
 
-### Immediate Delivery (Avoid in production)
+### Immediate Delivery (only inside background jobs)
 
 ```ruby
 UserMailer.welcome(user).deliver_now
@@ -509,7 +498,7 @@ end
 class NewsletterJob < ApplicationJob
   def perform
     User.subscribed.find_each(batch_size: 100) do |user|
-      NewsletterMailer.weekly(user).deliver_later
+      NewsletterMailer.weekly(user).deliver_now  # already in a background job
     end
   end
 end
@@ -524,7 +513,7 @@ class ApplicationMailer < ActionMailer::Base
   private
 
   def log_delivery
-    Rails.logger.info("Sending #{action_name} to #{mail.to}")
+    Rails.logger.info("Sending #{action_name} to #{message.to}")
   end
 end
 ```
@@ -537,6 +526,6 @@ end
 - [ ] Text template created
 - [ ] Uses I18n for all text
 - [ ] Preview created
-- [ ] Uses `deliver_later` (not `deliver_now`)
+- [ ] Uses `deliver_later` in controllers, `deliver_now` inside jobs
 - [ ] Email layout styled
 - [ ] All specs GREEN

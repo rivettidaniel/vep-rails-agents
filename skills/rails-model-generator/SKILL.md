@@ -45,6 +45,8 @@ Before writing code, define the model:
 | Name | Type | Constraints | Default |
 |------|------|-------------|---------|
 | name | string | required, unique | - |
+| first_name | string | - | - |
+| last_name | string | - | - |
 | email | string | required, unique, email format | - |
 | status | integer | enum | 0 (pending) |
 | organization_id | bigint | foreign key | - |
@@ -101,7 +103,7 @@ RSpec.describe ModelName, type: :model do
   # === Scopes ===
   describe '.active' do
     let!(:active_record) { create(:model_name, status: :active) }
-    let!(:inactive_record) { create(:model_name, status: :inactive) }
+    let!(:inactive_record) { create(:model_name, status: :suspended) }
 
     it 'returns only active records' do
       expect(described_class.active).to include(active_record)
@@ -162,6 +164,8 @@ Expected: Failure because model/table doesn't exist.
 ```bash
 bin/rails generate migration CreateModelNames \
   name:string \
+  first_name:string \
+  last_name:string \
   email:string:uniq \
   status:integer \
   organization:references
@@ -174,10 +178,12 @@ Review the generated migration and add:
 
 ```ruby
 # db/migrate/YYYYMMDDHHMMSS_create_model_names.rb
-class CreateModelNames < ActiveRecord::Migration[8.0]
+class CreateModelNames < ActiveRecord::Migration[8.1]
   def change
     create_table :model_names do |t|
       t.string :name, null: false
+      t.string :first_name
+      t.string :last_name
       t.string :email, null: false
       t.integer :status, null: false, default: 0
       t.references :organization, null: false, foreign_key: true
@@ -185,6 +191,7 @@ class CreateModelNames < ActiveRecord::Migration[8.0]
       t.timestamps
     end
 
+    add_index :model_names, :name, unique: true
     add_index :model_names, :email, unique: true
     add_index :model_names, :status
   end
@@ -266,8 +273,7 @@ All specs should pass.
 ### Enum with Validation
 
 ```ruby
-enum :status, { draft: 0, published: 1, archived: 2 }
-validates :status, inclusion: { in: statuses.keys }
+enum :status, { draft: 0, published: 1, archived: 2 }, validate: true  # without it, an invalid value raises ArgumentError
 ```
 
 ### Polymorphic Association
@@ -286,10 +292,6 @@ belongs_to :organization, counter_cache: true
 ### Soft Delete
 
 ```ruby
-scope :active, -> { where(deleted_at: nil) }
-scope :deleted, -> { where.not(deleted_at: nil) }
-
-def soft_delete
-  update(deleted_at: Time.current)
-end
+include Discard::Model  # needs a discarded_at column; see the soft-delete-patterns skill
+# scopes: .kept / .discarded   methods: #discard / #undiscard
 ```

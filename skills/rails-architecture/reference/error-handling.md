@@ -136,8 +136,8 @@ def create
     redirect_to cart_path, alert: msg
   in Dry::Monads::Failure(code: :payment_declined, message: msg)
     redirect_to payment_path, alert: msg
-  in Dry::Monads::Failure(message)
-    flash.now[:alert] = message
+  in Dry::Monads::Failure(error)
+    flash.now[:alert] = error.is_a?(Hash) ? error[:message] : error
     render :new, status: :unprocessable_entity
   end
 end
@@ -150,7 +150,7 @@ end
 ```ruby
 # app/controllers/api/base_controller.rb
 module Api
-  class BaseController < ApplicationController
+  class BaseController < ActionController::API
     private
 
     def render_service_result(result, status_success: :ok, status_failure: :unprocessable_entity)
@@ -247,7 +247,7 @@ Rails.application.config.exceptions_app = ->(env) {
 
 # app/controllers/errors_controller.rb
 class ErrorsController < ApplicationController
-  skip_before_action :authenticate_user!
+  allow_unauthenticated_access # Devise: skip_before_action :authenticate_user!
 
   def show
     @status = request.env["PATH_INFO"].delete("/").to_i
@@ -346,7 +346,7 @@ def call(params)
   do_something
   Success(result)
 rescue UnexpectedError => e
-  Sentry.capture_exception(e, extra: { service: self.class.name, params: params })
+  Sentry.capture_exception(e, extra: { service: self.class.name })
   Failure("An unexpected error occurred")
 rescue ExpectedError => e
   # Don't report expected errors

@@ -108,8 +108,10 @@ class KarafkaApp < Karafka::App
 
     # DLQ inspection consumers
     consumer_group :dlq_monitor do
-      topic "orders-created-dlq" do
-        consumer Dlq::MonitorConsumer
+      %w[orders-created-dlq orders-cancelled-dlq payments-processed-dlq].each do |dlq|
+        topic dlq do
+          consumer Dlq::MonitorConsumer
+        end
       end
     end
   end
@@ -155,9 +157,9 @@ module Orders
           key:            message.payload["event_id"],
           ttl:            48.hours,
           requester_type: "KafkaOrderCreated"
-        ) { Orders::CreateService.call(payload: message.payload) }
+        ) { Shipments::ScheduleService.call(payload: message.payload) }  # downstream work: the order already exists
 
-        raise "Order creation failed: #{result.failure}" if result.failure?  # logging alone would skip the DLQ
+        raise "Shipment scheduling failed: #{result.failure}" if result.failure?  # logging alone would skip the DLQ
       end
     end
   end
@@ -261,7 +263,7 @@ module Orders
             event_type:     "order_created",
             aggregate_type: "Order",
             aggregate_id:   record.id,
-            payload:        record.as_json
+            payload:        record.as_json.merge(event_id: SecureRandom.uuid)  # consumers deduplicate on it
           )
         end
       end
@@ -286,8 +288,9 @@ require "karafka/testing/rspec/helpers"
 
 RSpec.describe Orders::CreatedConsumer do
   include Karafka::Testing::RSpec::Helpers
+  include Dry::Monads[:result]
 
-  subject(:consumer) { karafka_consumer_for("orders-created") }
+  subject(:consumer) { karafka.consumer_for("orders-created") }
 
   let(:payload) do
     {
@@ -300,21 +303,21 @@ RSpec.describe Orders::CreatedConsumer do
   end
 
   before do
-    allow(Orders::CreateService).to receive(:call).and_return(Success(build(:order)))
+    allow(Shipments::ScheduleService).to receive(:call).and_return(Success("scheduled"))
   end
 
-  it "calls CreateService for each message" do
-    publish_for_consumer(consumer, payload.to_json)
+  it "calls ScheduleService for each message" do
+    karafka.produce(payload.to_json)
     consumer.consume
 
-    expect(Orders::CreateService).to have_received(:call).with(payload: payload)
+    expect(Shipments::ScheduleService).to have_received(:call).with(payload: payload)
   end
 
   it "wraps execution in idempotency" do
-    publish_for_consumer(consumer, payload.to_json)
+    karafka.produce(payload.to_json)
     2.times { consumer.consume }
 
-    expect(Orders::CreateService).to have_received(:call).once
+    expect(Shipments::ScheduleService).to have_received(:call).once
   end
 end
 ```
@@ -324,7 +327,7 @@ end
 ```ruby
 # spec/producers/order_producer_spec.rb
 RSpec.describe OrderProducer do
-  let(:order) { create(:order, user_id: 42, total: 10_000) }
+  let(:order) { build_stubbed(:order, user_id: 42, total: 10_000) }
 
   describe "#call" do
     before do
@@ -362,14 +365,14 @@ end
 # Create / update topics to match karafka.rb routing
 bundle exec karafka topics migrate
 
-# Verify connection and routing
+# Print version and routing counts (does not connect to the broker)
 bundle exec karafka info
 
 # Start consumers (development)
 bundle exec karafka server
 
 # Start specific consumer groups only
-bundle exec karafka server --consumer-groups orders payments
+bundle exec karafka server --consumer-groups orders,payments
 ```
 
 ## Kafka vs Other Approaches
@@ -377,10 +380,10 @@ bundle exec karafka server --consumer-groups orders payments
 | | Kafka (Karafka) | Solid Queue | Event Dispatcher |
 |---|---|---|---|
 | **Scope** | Cross-service | Within one Rails app | Within one request |
-| **Delivery** | At-least-once | Exactly-once (DB) | Synchronous |
+| **Delivery** | At-least-once | At-least-once (jobs must be idempotent) | Synchronous |
 | **Replay** | Yes (infinite) | No | No |
 | **Fan-out** | Yes (consumer groups) | No | Yes (multiple handlers) |
-| **Ordering** | Per-partition | Per-queue | No guarantee |
+| **Ordering** | Per-partition | No guarantee (parallel threads) | No guarantee |
 | **Use when** | Microservices, audit log | Background jobs | 3+ controller side effects |
 
 ## Anti-Patterns to Avoid

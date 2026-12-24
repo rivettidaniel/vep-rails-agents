@@ -103,7 +103,7 @@ end
 
 ```ruby
 def show
-  @resource = Resource.find(params[:id])
+  @resource = policy_scope(Resource).find(params[:id])  # another account's record is a 404
   authorize @resource       # REQUIRED — always after loading record
 end
 

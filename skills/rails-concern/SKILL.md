@@ -42,6 +42,8 @@ RSpec.describe [ConcernName] do
   let(:test_class) do
     Class.new(ApplicationRecord) do
       self.table_name = "events"  # Use existing table
+      def self.name = "TestEvent"  # anonymous classes raise when building error messages
+
       include [ConcernName]
     end
   end
@@ -97,7 +99,7 @@ RSpec.describe "[Feature]", type: :request do
     it "paginates results" do
       create_list(:resource, 30, account: user.account)
       get resources_path
-      expect(response.body).to include("page")
+      expect(response.body).to include("page=2")
     end
   end
 end
@@ -160,20 +162,22 @@ module [ConcernName]
   extend ActiveSupport::Concern
 
   included do
-    before_action :set_locale
+    around_action :switch_locale
     helper_method :current_locale
   end
 
   class_methods do
     def skip_locale_for(*actions)
-      skip_before_action :set_locale, only: actions
+      skip_around_action :switch_locale, only: actions
     end
   end
 
   private
 
-  def set_locale
-    I18n.locale = params[:locale] || I18n.default_locale
+  def switch_locale(&action)
+    locale = params[:locale].to_s
+    locale = I18n.default_locale unless I18n.available_locales.map(&:to_s).include?(locale)
+    I18n.with_locale(locale, &action)
   end
 
   def current_locale
@@ -212,34 +216,7 @@ end
 
 ### Pattern 2: Soft Delete
 
-```ruby
-# app/models/concerns/soft_deletable.rb
-module SoftDeletable
-  extend ActiveSupport::Concern
-
-  included do
-    scope :active, -> { where(deleted_at: nil) }
-    scope :deleted, -> { where.not(deleted_at: nil) }
-
-    # ⚠️ Avoid default_scope — it applies to ALL queries including joins and
-    # associations, causing hard-to-debug issues. Use .active explicitly instead:
-    #   Event.active.where(...)   ← prefer this
-    # default_scope { active }   ← avoid this
-  end
-
-  def soft_delete
-    update(deleted_at: Time.current)
-  end
-
-  def restore
-    update(deleted_at: nil)
-  end
-
-  def deleted?
-    deleted_at.present?
-  end
-end
-```
+Do not write a concern for this: use the Discard gem (`include Discard::Model`, `discarded_at`, `.kept`). See the `soft-delete-patterns` skill.
 
 ### Pattern 3: Searchable
 
@@ -252,7 +229,7 @@ module Searchable
     def search(query)
       return all if query.blank?
 
-      where("name ILIKE :q OR email ILIKE :q", q: "%#{query}%")
+      where("name ILIKE :q OR email ILIKE :q", q: "%#{sanitize_sql_like(query)}%")
     end
   end
 end
@@ -283,13 +260,13 @@ module Auditable
   end
 
   def log_creation
-    audit_logs.create!(action: "created", changes: attributes)
+    audit_logs.create!(action: "created", audited_changes: attributes)
   end
 
   def log_update
     return unless saved_changes.any?
 
-    audit_logs.create!(action: "updated", changes: saved_changes)
+    audit_logs.create!(action: "updated", audited_changes: saved_changes)
   end
 end
 
@@ -308,6 +285,9 @@ class EventsController < ApplicationController
   end
 
   def update
+    @event = policy_scope(Event).find(params[:id])
+    authorize @event
+
     if @event.update(event_params)
       @event.log_update   # ✅ Explicit side effect
       redirect_to @event
@@ -345,7 +325,7 @@ end
 ```ruby
 class Event < ApplicationRecord
   include HasUuid
-  include SoftDeletable
+  include Discard::Model  # soft delete: Discard gem, not a custom concern
   include Searchable
 end
 ```

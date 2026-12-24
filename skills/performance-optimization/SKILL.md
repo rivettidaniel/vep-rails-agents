@@ -160,6 +160,8 @@ end
 # Migration
 add_column :events, :comments_count, :integer, default: 0, null: false
 add_column :events, :vendors_count, :integer, default: 0, null: false
+# Existing rows start at 0. Backfill in db/data/:
+# Event.find_each { |e| Event.reset_counters(e.id, :comments, :event_vendors) }
 
 # Model
 class Comment < ApplicationRecord
@@ -207,14 +209,14 @@ end
 
 ```ruby
 # BAD: Loads all records
-if Event.where(status: :active).any?
-if Event.where(status: :active).present?
+Event.where(status: :active).present?
+
+# BAD: Counts every matching row
+Event.where(status: :active).count > 0
 
 # GOOD: SELECT 1 LIMIT 1
-if Event.where(status: :active).exists?
-
-# GOOD: For checking count
-if Event.where(status: :active).count > 0
+Event.where(status: :active).exists?
+Event.where(status: :active).any?  # same query; uses the records if already loaded
 ```
 
 ### Pattern 6: Size vs Count vs Length
@@ -246,7 +248,7 @@ ActiveRecord::Base.connection.tables.each do |table|
   indexes = ActiveRecord::Base.connection.indexes(table)
 
   fk_columns.each do |col|
-    indexed = indexes.any? { |idx| idx.columns.include?(col.name) }
+    indexed = indexes.any? { |idx| Array(idx.columns).first == col.name }  # must be the leading column
     puts "Missing index: #{table}.#{col.name}" unless indexed
   end
 end
@@ -310,8 +312,8 @@ Event.pluck(:name).join(', ')
 results = []
 Event.find_each { |e| results << e.name }
 
-# GOOD: Uses Enumerator
-Event.find_each.map(&:name)
+# GOOD: Handles each record without keeping it (find_each.map would build the same array)
+Event.find_each { |e| csv << [e.name] }
 ```
 
 ### Avoiding Memory Bloat
@@ -345,8 +347,6 @@ Event.where(status: :active).explain(:analyze)
 
 ```ruby
 # config/environments/production.rb
-config.active_record.warn_on_records_fetched_greater_than = 1000
-
 # Custom slow query logging
 ActiveSupport::Notifications.subscribe("sql.active_record") do |*args|
   event = ActiveSupport::Notifications::Event.new(*args)
@@ -407,7 +407,7 @@ it "makes minimal queries" do
   events = create_list(:event, 5, :with_venue)
 
   query_count = count_queries do
-    Event.with_details.map { |e| e.venue.name }
+    Event.includes(:venue).map { |e| e.venue.name }
   end
 
   expect(query_count).to eq(2)  # events + venues
